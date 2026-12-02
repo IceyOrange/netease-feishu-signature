@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
+import { nextSyncTime } from '../chrome/schedule.mjs';
 
 function storageArea(initial = {}) {
   const data = { ...initial };
@@ -24,15 +26,21 @@ const local = storageArea();
 const session = storageArea();
 const alarms = new Map();
 let onMessage;
+let onAlarm;
+let onStartup;
 let currentFeishu = { user_id: 'feishu-1', name: '示例一' };
+let failNextAlarm = false;
 
 globalThis.chrome = {
   storage: { local, session },
   alarms: {
     async clear(name) { return alarms.delete(name); },
     async get(name) { return alarms.get(name); },
-    async create(name, info) { alarms.set(name, { name, ...info }); },
-    onAlarm: { addListener() {} },
+    async create(name, info) {
+      if (failNextAlarm) { failNextAlarm = false; throw new Error('闹钟创建失败'); }
+      alarms.set(name, { name, ...info });
+    },
+    onAlarm: { addListener(listener) { onAlarm = listener; } },
   },
   cookies: {
     async get() { return { value: 'test-session' }; },
@@ -51,7 +59,7 @@ globalThis.chrome = {
     id: 'test-extension',
     getURL(path) { return `chrome-extension://test-extension/${path}`; },
     onMessage: { addListener(listener) { onMessage = listener; } },
-    onStartup: { addListener() {} },
+    onStartup: { addListener(listener) { onStartup = listener; } },
     onInstalled: { addListener() {} },
   },
 };
@@ -75,6 +83,12 @@ globalThis.fetch = async (url, options = {}) => {
   throw new Error(`未模拟的请求：${url}`);
 };
 
+const originalZone = process.env.TZ;
+process.env.TZ = 'America/New_York';
+after(() => {
+  if (originalZone === undefined) delete process.env.TZ;
+  else process.env.TZ = originalZone;
+});
 await import('../chrome/background.mjs');
 
 function send(action, fields = {}) {
@@ -88,6 +102,12 @@ function send(action, fields = {}) {
   });
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 test('绑定、定时、同步、改绑与解除绑定主链路', async () => {
   const checked = await send('check');
   assert.deepEqual(checked, { id: 'user_id:feishu-1', name: '示例一' });
@@ -95,14 +115,51 @@ test('绑定、定时、同步、改绑与解除绑定主链路', async () => {
   const bound = await send('bind', { account: checked });
   assert.equal(bound.status, 'bound');
   assert.equal(local.data.binding.accountId, checked.id);
-
-  const scheduled = await send('schedule', { enabled: true, time: '09:30' });
-  assert.equal(scheduled.autoSync, true);
-  assert.ok(alarms.has('daily-hong-kong-sync'));
+  const originalNow = Date.now;
+  Date.now = () => Date.parse('2026-12-01T00:00:00Z');
+  try {
+    local.data.timeZone = 'Asia/Hong_Kong';
+    const schedule = await send('schedule', { enabled: true, time: '09:30' });
+    assert.equal(schedule.timeZone, undefined);
+    assert.equal(local.data.timeZone, undefined, '移除旧版手选时区');
+    assert.equal(alarms.get('daily-signature-sync').when, nextSyncTime('09:30'));
+    await send('status');
+    await assert.rejects(send('feishuPreview'), /无法识别/);
+    const oldAlarm = alarms.get('daily-signature-sync').when;
+    await assert.rejects(send('schedule', { enabled: true, time: '25:00' }), /有效的每日同步时间/);
+    assert.equal(alarms.get('daily-signature-sync').when, oldAlarm);
+    await send('schedule', { enabled: false, time: '20:00' });
+    failNextAlarm = true;
+    await assert.rejects(send('schedule', { enabled: true, time: '10:00' }), /闹钟创建失败/);
+    assert.equal(local.data.autoSync, false);
+    assert.equal(local.data.syncTime, '20:00');
+    assert.equal(alarms.has('daily-signature-sync'), false);
+    await send('schedule', { enabled: true, time: '09:30' });
+    failNextAlarm = true;
+    await assert.rejects(send('schedule', { enabled: true, time: '10:00' }), /闹钟创建失败/);
+    assert.equal(local.data.autoSync, true);
+    assert.equal(alarms.get('daily-signature-sync').when, oldAlarm);
+  } finally {
+    Date.now = originalNow;
+  }
 
   const synced = await send('sync');
   assert.deepEqual(synced, { status: 'updated', signature: '🎵 测试歌曲 · 测试歌手' });
   assert.equal(local.data.binding.lastSyncedSignature, synced.signature);
+
+  Date.now = () => Date.parse('2026-12-01T08:00:00Z');
+  try {
+    local.data.lastRun = { at: 0 };
+    await onStartup();
+    assert.equal(local.data.lastRun.at, 0, '电脑本地时间未到，不能按旧配置的香港时间补跑');
+    Date.now = () => Date.parse('2026-12-01T15:00:00Z');
+    await onStartup();
+    assert.equal(local.data.lastRun.at, Date.now());
+    await onAlarm({ name: 'daily-signature-sync' });
+    assert.equal(alarms.get('daily-signature-sync').when, Date.parse('2026-12-02T14:30:00Z'));
+  } finally {
+    Date.now = originalNow;
+  }
 
   currentFeishu = { user_id: 'feishu-2', name: '示例二' };
   const nextAccount = await send('check');
@@ -111,10 +168,310 @@ test('绑定、定时、同步、改绑与解除绑定主链路', async () => {
   assert.equal(rebound.autoSync, false);
   assert.equal(local.data.binding.accountId, 'user_id:feishu-2');
   assert.equal(local.data.autoSync, false);
-  assert.equal(alarms.has('daily-hong-kong-sync'), false);
+  assert.equal(alarms.has('daily-signature-sync'), false);
 
   const unbound = await send('unbind');
   assert.equal(unbound.status, 'unbound');
   assert.equal(local.data.binding, undefined);
   assert.equal(local.data.lastRun, undefined);
+});
+
+test('刷新并行且合并重复请求，本地缓存读取不等待远程音乐', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  let musicRequests = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      musicRequests += 1;
+      started.resolve();
+      await release.promise;
+    }
+    return originalFetch(url, options);
+  };
+  const cached = { account: { id: '163', name: '缓存账号' }, signature: '🎵 缓存歌曲 · 歌手', at: 1 };
+  local.data.songSnapshot = cached;
+  const first = send('preview');
+  const second = send('preview');
+  try {
+    await started.promise;
+    const checked = await send('check');
+    assert.equal(checked.id, 'user_id:feishu-2', '飞书应在音乐请求结束之前完成');
+    const state = await send('status');
+    assert.deepEqual(state.songSnapshot, cached);
+    assert.equal(musicRequests, 1, '重复打开弹窗复用正在进行的音乐请求');
+    release.resolve();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual(a, b);
+    assert.equal(a.signature, '🎵 测试歌曲 · 测试歌手');
+    assert.ok(a.at > 1);
+    assert.deepEqual(local.data.songSnapshot, a);
+    assert.deepEqual(local.data.neteaseAccount, a.account);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first, second]);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('刷新失败保留缓存并释放请求，下次可以重新读取', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const cached = local.data.songSnapshot;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) throw new Error('模拟离线');
+    return originalFetch(url, options);
+  };
+  try {
+    await assert.rejects(send('preview'), /网络请求失败/);
+    assert.deepEqual(local.data.songSnapshot, cached);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal((await send('preview')).signature, '🎵 测试歌曲 · 测试歌手');
+});
+
+test('写操作等待在途读取，新的读取不能穿过写操作', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  let feishuRequests = 0;
+  local.data.binding = { accountId: 'user_id:feishu-2', accountName: '示例二' };
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      started.resolve();
+      await release.promise;
+    }
+    if (url === 'https://login.feishu.cn/accounts/web/user') feishuRequests += 1;
+    return originalFetch(url, options);
+  };
+  const preview = send('preview');
+  const pending = [preview];
+  try {
+    await started.promise;
+    const unbind = send('unbind');
+    const check = send('check');
+    pending.push(unbind, check);
+    await setImmediate();
+    assert.ok(local.data.binding, '读取完成前不能开始写入');
+    assert.equal(feishuRequests, 0, '等待写入时不能启动新的服务读取');
+    release.resolve();
+    await Promise.all(pending);
+    assert.equal(local.data.binding, undefined);
+    assert.equal(feishuRequests, 1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('修改本地定时设置不等待远程音乐刷新', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  local.data.binding = { accountId: 'user_id:feishu-2', accountName: '示例二' };
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      started.resolve();
+      await release.promise;
+    }
+    return originalFetch(url, options);
+  };
+  const preview = send('preview');
+  const pending = [preview];
+  try {
+    await started.promise;
+    let saved = false;
+    const schedule = send('schedule', { enabled: false, time: '18:20' })
+      .then(result => { saved = true; return result; });
+    pending.push(schedule);
+    await setImmediate();
+    assert.equal(saved, true, '选时与开关只保存本地设置，不应受音乐网络请求影响');
+    assert.equal(local.data.syncTime, '18:20');
+    assert.equal(local.data.autoSync, false);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('已有同步任务时正常排队保存，单个失败不会阻断后续操作', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  const observe = promise => promise.then(
+    result => ({ ok: true, result }),
+    error => ({ ok: false, message: error.message }),
+  );
+  local.data.binding = { accountId: 'user_id:feishu-2', accountName: '示例二' };
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      started.resolve();
+      await release.promise;
+    }
+    return originalFetch(url, options);
+  };
+  const pending = [observe(send('sync'))];
+  try {
+    await started.promise;
+    pending.push(
+      observe(send('schedule', { enabled: false, time: '18:20' })),
+      observe(send('schedule', { enabled: true, time: '25:00' })),
+      observe(send('schedule', { enabled: true, time: '19:40' })),
+    );
+    release.resolve();
+    const results = await Promise.all(pending);
+    assert.equal(results[0].ok, true);
+    assert.equal(results[1].ok, true, results[1].message);
+    assert.equal(results[2].ok, false);
+    assert.match(results[2].message, /有效的每日同步时间/);
+    assert.equal(results[3].ok, true, results[3].message);
+    assert.equal(local.data.syncTime, '19:40', '按顺序应用每次保存，不能被旧请求覆盖');
+    assert.equal(local.data.autoSync, true);
+  } finally {
+    release.resolve();
+    await Promise.all(pending);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('同步进行时重复打开仍立即读取缓存，刷新等待后正常完成', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  const cached = local.data.songSnapshot;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      started.resolve();
+      await release.promise;
+    }
+    return originalFetch(url, options);
+  };
+  const pending = [send('sync')];
+  try {
+    await started.promise;
+    let received = 0;
+    const statuses = [send('status'), send('status')].map(async result => {
+      const state = await result;
+      received += 1;
+      assert.deepEqual(state.songSnapshot, cached);
+      return state;
+    });
+    pending.push(...statuses, send('preview'), send('check'));
+    await setImmediate();
+    assert.equal(received, 2, '本地展示状态不能等待远程同步完成');
+    release.resolve();
+    await Promise.all(pending);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('启动与闹钟重叠时只执行一次当天任务', { timeout: 2000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const started = deferred();
+  const release = deferred();
+  let musicRequests = 0;
+  let signatureWrites = 0;
+  Date.now = () => Date.parse('2026-12-02T15:00:00Z');
+  Object.assign(local.data, {
+    binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+    autoSync: true, syncTime: '09:30', lastRun: { at: 0 },
+  });
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/weapi/w/nuser/account/get')) {
+      musicRequests += 1;
+      started.resolve();
+      await release.promise;
+    }
+    if (options?.method === 'PUT') signatureWrites += 1;
+    return originalFetch(url, options);
+  };
+  const pending = [onStartup()];
+  try {
+    await started.promise;
+    pending.push(onStartup(), onAlarm({ name: 'daily-signature-sync' }));
+    release.resolve();
+    await Promise.all(pending);
+    assert.equal(musicRequests, 1);
+    assert.equal(signatureWrites, 1);
+    assert.equal(local.data.lastRun.at, Date.now());
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+  }
+});
+
+test('歌曲封面随预览、缓存与手动同步传递，空播放记录清除旧封面', async () => {
+  const originalFetch = globalThis.fetch;
+  const coverUrl = 'https://p1.music.126.net/album/cover.jpg';
+  let empty = false;
+  const urls = [];
+  globalThis.fetch = async (url, options) => {
+    urls.push(String(url));
+    if (String(url).includes('/weapi/play-record/song/list')) {
+      return Response.json({ code: 200, data: { list: empty ? [] : [{
+        data: { name: '封面测试歌曲', ar: [{ name: '歌手' }], al: { picUrl: coverUrl } },
+      }] } });
+    }
+    return originalFetch(url, options);
+  };
+  try {
+    const preview = await send('preview');
+    assert.equal(urls.length, 2, '复用现有两次音乐请求，不额外查询封面');
+    assert.equal(preview.coverUrl, coverUrl);
+    assert.equal(local.data.songSnapshot.coverUrl, coverUrl);
+    const result = await send('sync');
+    assert.equal(result.signature, '🎵 封面测试歌曲 · 歌手');
+    assert.equal(result.coverUrl, coverUrl);
+    empty = true;
+    await send('preview');
+    assert.equal(local.data.songSnapshot.coverUrl, null);
+    assert.equal(local.data.songSnapshot.signature, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('缺失封面按 ID 补取并复用请求，晚到封面不会覆盖新歌缓存', async () => {
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  const coverUrl = 'https://p2.music.126.net/recovered.jpg';
+  let requests = 0;
+  local.data.artwork = undefined;
+  local.data.songSnapshot = { songId: '123', signature: '🎵 旧歌 · 歌手', coverUrl: null };
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes('/api/song/detail/')) {
+      requests += 1;
+      started.resolve();
+      await release.promise;
+      return Response.json({ code: 200, songs: [{ id: 123, al: { picUrl: coverUrl } }] });
+    }
+    return originalFetch(url, options);
+  };
+  const pending = [send('cover', { songId: '123' }), send('cover', { songId: '123' })];
+  try {
+    await started.promise;
+    local.data.songSnapshot = { songId: '456', signature: '🎵 新歌 · 歌手', coverUrl: null };
+    release.resolve();
+    for (const result of await Promise.all(pending)) assert.equal(result.coverUrl, coverUrl);
+    assert.equal(requests, 1);
+    assert.equal(local.data.songSnapshot.songId, '456');
+    assert.equal((await send('status')).songSnapshot.coverUrl, null);
+    local.data.songSnapshot = { songId: '123', signature: '🎵 旧歌 · 歌手', coverUrl: null };
+    assert.equal((await send('status')).songSnapshot.coverUrl, coverUrl);
+    await send('cover', { songId: '123' });
+    assert.equal(requests, 1, '成功封面持久缓存，再次打开不重复查详情');
+  } finally {
+    release.resolve();
+    await Promise.allSettled(pending);
+    globalThis.fetch = originalFetch;
+  }
 });

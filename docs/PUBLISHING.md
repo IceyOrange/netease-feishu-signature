@@ -16,6 +16,10 @@ npm test
 - 飞书检查、首次绑定、账号不一致、改绑与解除绑定
 - 立即同步成功、重复签名和接口失败状态
 - 每日同步开关、时间修改与浏览器重启后的闹钟
+- 点击每日同步开关、键盘空格，以及开关和时间保存失败回滚
+- 顶部歌曲的空内容、长文字和网络失败状态
+- 460 × 250px 浅色弹窗、用户名登录链接、同行刷新图标与确认绑定布局
+- 电脑本地时间运行、夏令时切换和旧版时区配置移除
 - 长昵称、长歌名以及键盘 Tab / Enter 操作
 
 ## 2. 隐私与仓库内容
@@ -32,10 +36,10 @@ npm test
 ```bash
 mkdir -p dist
 cd chrome
-zip -r ../dist/netease-feishu-signature-3.0.0.zip . \
+zip -r ../dist/netease-feishu-signature-3.0.2.zip . \
   -x '*.DS_Store'
 cd ..
-zip -j dist/netease-feishu-signature-3.0.0.zip \
+zip -j dist/netease-feishu-signature-3.0.2.zip \
   LICENSE NOTICE TRADEMARKS.md
 ```
 
@@ -43,10 +47,10 @@ zip -j dist/netease-feishu-signature-3.0.0.zip \
 
 ## 4. GitHub Release
 
-1. 创建标签 `v3.0.0`。
-2. Release 标题使用 `网易云听歌同步飞书签名 3.0.0`。
-3. 发布说明引用 `CHANGELOG.md` 的 3.0.0 内容。
-4. 可附加 `dist/netease-feishu-signature-3.0.0.zip`，同时保留源码下载。
+1. 创建标签 `v3.0.2`。
+2. Release 标题使用 `网易云听歌同步飞书签名 3.0.2`。
+3. 发布说明引用 `CHANGELOG.md` 的 3.0.2 内容。
+4. 可附加 `dist/netease-feishu-signature-3.0.2.zip`，同时保留源码下载。
 
 ## 5. Chrome 应用商店说明
 

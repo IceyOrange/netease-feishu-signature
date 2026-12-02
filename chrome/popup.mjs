@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { defaultSyncTime } from './schedule.mjs';
+import { normalizeCoverUrl, normalizeSongId } from './cover.mjs';
+
 const byId = id => document.getElementById(id);
 const controls = Array.from(document.querySelectorAll('button, input'));
 let checkedAccount;
@@ -7,8 +10,71 @@ let bound = false;
 let bindingId;
 let bindingReady = false;
 let busy = false;
+let initializing = true;
+let checking = false;
+let actionVersion = 0;
+let savedSchedule = { enabled: false, time: defaultSyncTime };
+let expectedCoverUrl = null;
+let currentSongId = null;
+let coverRevision = 0;
+const coverLookups = new Map();
+const failedCovers = new Set();
 
-function status(message, isError = false) {
+byId('cover').addEventListener('load', () => {
+  const cover = byId('cover');
+  if (cover.complete && cover.src === expectedCoverUrl && cover.naturalWidth > 0) {
+    cover.hidden = false;
+    byId('coverFrame').title = '专辑封面';
+  }
+});
+byId('cover').addEventListener('error', () => {
+  byId('cover').hidden = true;
+  byId('coverFrame').title = '封面暂时无法加载';
+  if (expectedCoverUrl) {
+    failedCovers.add(expectedCoverUrl);
+    lookupCover(true);
+  }
+});
+
+function applyCover(value) {
+  const cover = byId('cover');
+  const url = normalizeCoverUrl(value);
+  if (url === expectedCoverUrl && url && (!cover.complete || cover.naturalWidth > 0)) {
+    if (cover.complete && cover.naturalWidth > 0) cover.hidden = false;
+    return;
+  }
+  expectedCoverUrl = url;
+  cover.hidden = true;
+  if (url) cover.src = url;
+  else cover.removeAttribute('src');
+}
+
+function lookupCover(force = false) {
+  const songId = currentSongId;
+  const revision = coverRevision;
+  if (!songId) return;
+  const key = songId + (force ? ':refresh' : '');
+  if (!coverLookups.has(key)) coverLookups.set(key, send('cover', { songId, force }));
+  coverLookups.get(key).then(result => {
+    if (revision !== coverRevision || songId !== currentSongId) return;
+    const url = normalizeCoverUrl(result?.coverUrl);
+    if (url && !failedCovers.has(url)) applyCover(url);
+    else byId('coverFrame').title = '暂未获得专辑封面';
+  }).catch(error => {
+    if (revision === coverRevision) byId('coverFrame').title = '封面暂时无法加载：' + error.message;
+  });
+}
+
+function songCover(signature, value, songId) {
+  currentSongId = signature ? normalizeSongId(songId) : null;
+  coverRevision += 1;
+  byId('coverFrame').hidden = !signature;
+  const url = signature ? normalizeCoverUrl(value) : null;
+  applyCover(url);
+  if (signature && !url) lookupCover();
+}
+
+function status(message = '', isError = false) {
   byId('status').textContent = message;
   byId('status').classList.toggle('error', isError);
 }
@@ -16,26 +82,22 @@ function status(message, isError = false) {
 function accountStatus(id, name) {
   const element = byId(id);
   const connected = typeof name === 'string' && name.trim();
-  element.textContent = connected ? name.trim() : '未登录';
+  element.textContent = connected ? name.trim() : '待登录';
   element.classList.toggle('connected', Boolean(connected));
   element.title = connected ? name.trim() : '';
 }
 
-function songStatus(signature, emptyText = '暂无最近播放') {
+function songStatus(signature, emptyText = '暂无最近播放', coverUrl, songId) {
   const element = byId('song');
-  element.textContent = signature ?? emptyText;
+  element.textContent = signature?.replace(/^🎵\s*/, '') ?? emptyText;
+  element.title = signature ?? '';
   element.classList.toggle('has-song', Boolean(signature));
+  songCover(signature, coverUrl, songId);
 }
 
-function showResult(result) {
-  const labels = {
-    updated: '飞书已接受签名更新',
-    unchanged: '与上次同步的签名相同',
-    'no-song': '网易云没有最近播放记录',
-    error: result.message,
-  };
-  const label = labels[result.status];
-  if (label) status(label + (result.signature ? ' · ' + result.signature : '') + '。', result.status === 'error');
+function showPreview({ account, signature, coverUrl, songId }) {
+  accountStatus('neteaseAccount', account.name);
+  songStatus(signature, undefined, coverUrl, songId);
 }
 
 async function send(action, fields) {
@@ -45,37 +107,42 @@ async function send(action, fields) {
 }
 
 function updateControls() {
-  document.querySelector('main').setAttribute('aria-busy', String(busy));
-  for (const control of controls) control.disabled = busy;
-  for (const id of ['auto', 'syncTime', 'sync']) byId(id).disabled = busy || !bindingReady;
-  byId('unbind').disabled = busy || !bound;
+  const blocked = busy || initializing;
+  document.querySelector('main').setAttribute('aria-busy', String(blocked));
+  for (const control of controls) control.disabled = blocked;
+  for (const id of ['neteaseLogin', 'feishuLogin']) {
+    byId(id).setAttribute('aria-disabled', String(blocked));
+    byId(id).tabIndex = blocked ? -1 : 0;
+  }
+  for (const id of ['auto', 'syncTime', 'sync']) byId(id).disabled = blocked || !bindingReady;
+  byId('check').disabled = blocked || checking;
+  byId('unbind').disabled = blocked || !bound;
+  byId('scheduleState').textContent = checking ? '核对账号中…' : !bindingReady
+    ? bound ? '请检查飞书账号' : '绑定飞书后开启'
+    : byId('auto').checked ? '已开启' : '已关闭';
 }
 
 function showAccount(account) {
   checkedAccount = account;
   accountStatus('account', account.name);
-  const matchesBinding = bound && account.id === bindingId;
-  bindingReady = matchesBinding;
-  if (matchesBinding) {
-    byId('pairing').hidden = true;
-    byId('check').textContent = '重新检查';
-    status('当前登录：' + account.name + '。');
-  } else {
+  bindingReady = bound && account.id === bindingId;
+  byId('pairing').hidden = bindingReady;
+  byId('check').title = '刷新飞书账号';
+  if (!bindingReady) {
     byId('current').textContent = bound
       ? '当前账号与已绑定账号不同；改绑后每日同步会关闭。'
-      : '已核对当前 Chrome 登录账号';
+      : '确认后将同步到此飞书账号。';
     byId('bind').textContent = bound ? '改绑为此账号' : '绑定此账号';
-    byId('pairing').hidden = false;
-    status(bound ? '请确认是否改绑到当前账号。' : '确认这是你要同步的飞书账号。');
   }
   updateControls();
 }
 
 async function work(task) {
   if (busy) return;
+  actionVersion += 1;
   busy = true;
   updateControls();
-  status('正在处理…');
+  status();
   try {
     await task();
   } catch (error) {
@@ -86,12 +153,25 @@ async function work(task) {
   }
 }
 
-byId('neteaseLogin').addEventListener('click', () => work(async () => {
-  await send('neteaseLogin');
-  status('请完成登录后重新打开插件，账号会自动检查。');
+for (const id of ['neteaseLogin', 'feishuLogin']) {
+  byId(id).addEventListener('click', event => {
+    event.preventDefault();
+    if (busy || initializing) return;
+    work(async () => {
+      await send(id);
+      status('请完成登录后点击刷新。');
+    });
+  });
+}
+byId('neteaseRefresh').addEventListener('click', () => work(async () => {
+  coverLookups.clear();
+  failedCovers.clear();
+  showPreview(await send('preview'));
 }));
 byId('check').addEventListener('click', () => work(async () => {
   byId('pairing').hidden = true;
+  bindingReady = false;
+  checkedAccount = undefined;
   showAccount(await send('check'));
 }));
 byId('bind').addEventListener('click', () => work(async () => {
@@ -100,29 +180,27 @@ byId('bind').addEventListener('click', () => work(async () => {
   bindingId = result.accountId;
   bindingReady = true;
   accountStatus('account', result.name);
-  byId('check').textContent = '重新检查';
-  byId('bind').textContent = '绑定此账号';
   byId('pairing').hidden = true;
-  if (!result.autoSync) byId('auto').checked = false;
-  status(result.status === 'rebound' ? '已改绑；请重新开启每日同步。' : '已绑定，可点击立即同步。');
+  if (!result.autoSync) byId('auto').checked = savedSchedule.enabled = false;
 }));
 byId('sync').addEventListener('click', () => work(async () => {
   const result = await send('sync');
   if (result.status === 'updated' || result.status === 'unchanged') {
-    songStatus(result.signature);
+    songStatus(result.signature, undefined, result.coverUrl, result.songId);
+  } else if (result.status === 'no-song') {
+    songStatus(null);
+  } else if (result.status === 'error') {
+    status(result.message, true);
   }
-  showResult(result);
 }));
 byId('unbind').addEventListener('click', () => {
   byId('unbindConfirm').hidden = false;
   byId('unbind').setAttribute('aria-expanded', 'true');
-  status('解除绑定不会修改飞书当前签名。');
   byId('cancelUnbind').focus();
 });
 byId('cancelUnbind').addEventListener('click', () => {
   byId('unbindConfirm').hidden = true;
   byId('unbind').setAttribute('aria-expanded', 'false');
-  status('');
   byId('unbind').focus();
 });
 byId('confirmUnbind').addEventListener('click', () => work(async () => {
@@ -130,61 +208,92 @@ byId('confirmUnbind').addEventListener('click', () => work(async () => {
   bound = false;
   bindingId = undefined;
   bindingReady = false;
-  byId('auto').checked = false;
+  byId('auto').checked = savedSchedule.enabled = false;
   byId('unbindConfirm').hidden = true;
   byId('unbind').setAttribute('aria-expanded', 'false');
-  byId('check').textContent = '检查';
-  if (checkedAccount) {
-    accountStatus('account', checkedAccount.name);
-    byId('current').textContent = '已核对当前 Chrome 登录账号';
-    byId('bind').textContent = '绑定此账号';
-    byId('pairing').hidden = false;
-  } else {
+  if (checkedAccount) showAccount(checkedAccount);
+  else {
     accountStatus('account');
     byId('pairing').hidden = true;
   }
-  status('已解除绑定并关闭每日同步。');
 }));
-byId('auto').addEventListener('change', () => work(async () => {
-  const enabled = byId('auto').checked;
+
+async function saveSchedule() {
+  const schedule = {
+    enabled: byId('auto').checked,
+    time: byId('syncTime').value,
+  };
   try {
-    const time = byId('syncTime').value;
-    await send('schedule', { enabled, time });
-    status(enabled ? '已开启每日 ' + time + ' 同步。' : '已关闭每日同步。');
+    await send('schedule', schedule);
+    savedSchedule = schedule;
   } catch (error) {
-    byId('auto').checked = !enabled;
+    byId('auto').checked = savedSchedule.enabled;
+    byId('syncTime').value = savedSchedule.time;
     throw error;
   }
-}));
-byId('syncTime').addEventListener('change', () => work(async () => {
-  const time = byId('syncTime').value;
-  await send('schedule', { enabled: byId('auto').checked, time });
-  status('每日同步时间已设为 ' + time + '。');
-}));
-work(async () => {
-  const { binding, autoSync, syncTime, lastRun, neteaseAccount, checkedAccount: account, checkError } = await send('status');
-  bound = Boolean(binding?.accountId);
-  bindingId = binding?.accountId;
-  bindingReady = bound;
-  accountStatus('account', binding?.accountName);
-  if (bound) byId('check').textContent = '重新检查';
-  byId('auto').checked = autoSync;
-  byId('syncTime').value = syncTime;
-  status('');
-  byId('song').textContent = '正在读取…';
-  let neteaseReadError;
+}
+for (const id of ['auto', 'syncTime']) {
+  byId(id).addEventListener('change', () => work(saveSchedule));
+}
+
+async function initialize() {
+  updateControls();
+  let state;
   try {
-    const { account: currentNeteaseAccount, signature } = await send('preview');
-    accountStatus('neteaseAccount', currentNeteaseAccount.name);
-    byId('neteaseLogin').textContent = '更换账号';
-    songStatus(signature);
+    state = await send('status');
   } catch (error) {
-    accountStatus('neteaseAccount', neteaseAccount?.name);
-    songStatus(null, neteaseAccount ? '暂时无法读取' : '登录后自动读取');
-    if (neteaseAccount) neteaseReadError = '网易云状态暂时无法读取，请重新登录后再试。';
+    initializing = false;
+    songStatus(null, '暂无法读取');
+    status(error.message, true);
+    updateControls();
+    return;
   }
-  if (lastRun) showResult(lastRun);
-  if (account) showAccount(account);
-  if (neteaseReadError) status(neteaseReadError, true);
-  if (checkError) status(checkError, true);
-});
+  bound = Boolean(state.binding?.accountId);
+  bindingId = state.binding?.accountId;
+  // Cached account names are for display only; writes still require a live check.
+  bindingReady = false;
+  accountStatus('account', state.binding?.accountName);
+  accountStatus('neteaseAccount', state.neteaseAccount?.name);
+  byId('auto').checked = Boolean(state.autoSync);
+  byId('syncTime').value = state.syncTime ?? defaultSyncTime;
+  savedSchedule = { enabled: byId('auto').checked, time: byId('syncTime').value };
+  const cached = state.songSnapshot ?? (
+    state.lastRun?.signature ? { signature: state.lastRun.signature } : null
+  );
+  if (cached) {
+    songStatus(cached.signature, undefined, cached.coverUrl, cached.songId);
+    byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲，正在更新…` : '正在更新最近播放…';
+  }
+
+  initializing = false;
+  checking = true;
+  byId('song').setAttribute('aria-busy', 'true');
+  updateControls();
+  let previewError;
+  let checkError;
+  const refreshVersion = actionVersion;
+  const showRefreshError = () => {
+    if (!busy && actionVersion === refreshVersion) {
+      status(checkError || previewError || '', Boolean(checkError || previewError));
+    }
+  };
+  const preview = send('preview').then(showPreview).catch(error => {
+    previewError = error.message;
+    if (!cached) songStatus(null, state.neteaseAccount ? '暂无法读取' : '登录后读取');
+    else byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲；更新失败：${error.message}` : error.message;
+  }).finally(() => {
+    byId('song').setAttribute('aria-busy', 'false');
+    showRefreshError();
+  });
+  const check = send('check').then(showAccount).catch(error => {
+    bindingReady = false;
+    checkError = error.message;
+  }).finally(() => {
+    checking = false;
+    updateControls();
+    showRefreshError();
+  });
+  await Promise.allSettled([preview, check]);
+}
+
+initialize();

@@ -38,7 +38,16 @@ for (const name of readdirSync(chromeDir).filter(name => name.endsWith('.mjs')))
 }
 
 const html = readFileSync(join(chromeDir, 'popup.html'), 'utf8');
-for (const id of ['neteaseLogin', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
+const css = readFileSync(join(chromeDir, 'popup.css'), 'utf8');
+const assets = [
+  ...Array.from(html.matchAll(/<(?:script|img|link)\b[^>]*\b(?:src|href)="([^"]+)"/g), match => match[1]),
+  ...Array.from(css.matchAll(/url\(["']?([^"')]+)["']?\)/g), match => match[1]),
+];
+for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
+  assert(existsSync(join(chromeDir, asset)), `弹窗缺少本地资源：${asset}`);
+}
+
+for (const id of ['neteaseLogin', 'song', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
   assert(html.includes(`id="${id}"`), `popup.html 缺少 #${id}`);
 }
 

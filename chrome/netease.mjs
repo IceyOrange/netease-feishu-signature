@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { normalizeCoverUrl, normalizeSongId } from './cover.mjs';
+
 const musicOrigin = 'https://music.163.com';
 const cookieRule = 2;
 const nonce = '0CoJUm6Qyw8W8jud';
@@ -115,7 +117,8 @@ async function request(path, data, label) {
     }
     if (!response.ok) throw new Error(label + '失败（HTTP ' + response.status + '）。');
     const result = await response.json().catch(() => null);
-    if (!result || Number(result.code) === 301 || Number(result.code) === -460) {
+    if (!result) throw new Error(label + '失败（网易云返回了无法识别的数据）。');
+    if (Number(result.code) === 301 || Number(result.code) === -460) {
       throw new Error('扩展未能识别网易云网页登录态，请在 music.163.com 页面确认已显示你的昵称后重试。');
     }
     if (Number(result.code) !== 200) throw apiError(label, result);
@@ -139,7 +142,8 @@ export async function readRecentSong() {
   const account = await readNeteaseAccount();
   const result = await request('/weapi/play-record/song/list', { limit: 10 }, '网易云最近播放读取');
   const records = result.data?.list;
-  if (!Array.isArray(records) || !records.length) return { account, song: null };
+  if (!Array.isArray(records)) throw new Error('网易云最近播放返回格式异常，请稍后重试。');
+  if (!records.length) return { account, song: null };
   const latest = records.reduce((current, item) =>
     Number(item?.playTime ?? 0) > Number(current?.playTime ?? 0) ? item : current, records[0]);
   const song = latest?.data ?? latest?.song ?? latest?.resource;
@@ -149,7 +153,27 @@ export async function readRecentSong() {
     ? artists.map(item => typeof item?.name === 'string' ? item.name.trim() : '').filter(Boolean).join(' / ')
     : '';
   if (!title || !artist) throw new Error('网易云最近播放记录缺少歌名或歌手。');
-  return { account, song: { title, artist } };
+  const coverUrl = [song.al?.picUrl, song.album?.picUrl, song.album?.blurPicUrl]
+    .map(normalizeCoverUrl).find(Boolean);
+  const id = normalizeSongId(song.id ?? song.songId ?? latest.resourceId);
+  return { account, song: { title, artist, ...(id ? { id } : {}), ...(coverUrl ? { coverUrl } : {}) } };
+}
+
+// The recent-play response can omit artwork. Resolve the exact song ID against
+// public metadata separately, without account cookies or temporary cookie rules.
+export async function readSongCover(value) {
+  const id = normalizeSongId(value);
+  if (!id) return null;
+  const query = new URLSearchParams({ id, ids: '[' + id + ']' });
+  const response = await fetch(musicOrigin + '/api/song/detail/?' + query, {
+    credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error('专辑封面信息读取失败（HTTP ' + response.status + '）。');
+  const body = await response.json().catch(() => null);
+  if (!body || !Array.isArray(body.songs)) throw new Error('专辑封面信息返回格式异常。');
+  const song = body.songs.find(item => String(item.id) === id);
+  return [song?.al?.picUrl, song?.album?.picUrl, song?.album?.blurPicUrl]
+    .map(normalizeCoverUrl).find(Boolean) ?? null;
 }
 
 export function openNeteaseLogin() {

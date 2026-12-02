@@ -1,48 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { readFeishuAccount, writeFeishu } from './feishu.mjs';
-import { openNeteaseLogin, readRecentSong } from './netease.mjs';
+import { openNeteaseLogin, readRecentSong, readSongCover } from './netease.mjs';
+import { normalizeSongId } from './cover.mjs';
 import { formatSignature } from './signature.mjs';
 import {
-  defaultSyncTime, hongKongTimeToday, nextHongKongTime, normalizeSyncTime,
+  defaultSyncTime, scheduledTimeToday, nextSyncTime, normalizeSyncTime,
 } from './schedule.mjs';
 
-const alarmName = 'daily-hong-kong-sync';
-const legacyAlarmName = 'daily-10-hong-kong';
+const alarmName = 'daily-signature-sync';
+const legacyAlarmNames = ['daily-hong-kong-sync', 'daily-10-hong-kong'];
 const store = chrome.storage.local;
 let active;
+let alarmRefresh;
+const pendingReads = new Map();
+const pendingCovers = new Map();
 
 async function ensureAlarm() {
-  await chrome.alarms.clear(legacyAlarmName);
-  const { autoSync, binding, syncTime = defaultSyncTime } =
-    await store.get(['autoSync', 'binding', 'syncTime']);
+  for (const name of legacyAlarmNames) await chrome.alarms.clear(name);
+  const { autoSync, binding, syncTime = defaultSyncTime, timeZone } =
+    await store.get(['autoSync', 'binding', 'syncTime', 'timeZone']);
+  if (timeZone !== undefined) await store.remove('timeZone');
   if (!autoSync || !binding) {
     await chrome.alarms.clear(alarmName);
-  } else if (!await chrome.alarms.get(alarmName)) {
-    await chrome.alarms.create(alarmName, { when: nextHongKongTime(syncTime) });
+  } else {
+    const existing = await chrome.alarms.get(alarmName);
+    const when = nextSyncTime(syncTime);
+    if (!existing || timeZone !== undefined || (existing.scheduledTime ?? existing.when) !== when) {
+      await chrome.alarms.create(alarmName, { when });
+    }
   }
 }
 
 async function catchUpAfterBrowserStart() {
-  await ensureAlarm();
-  const { autoSync, binding, syncTime = defaultSyncTime, lastRun } =
-    await store.get(['autoSync', 'binding', 'syncTime', 'lastRun']);
-  if (!autoSync || !binding) return;
-  const now = Date.now();
-  const scheduledToday = hongKongTimeToday(syncTime, now);
-  if (now < scheduledToday || Number(lastRun?.at ?? 0) >= scheduledToday) return;
-  if (active) await active.catch(() => {});
-  await run('sync').catch(() => {});
+  // Check whether a run is still due only after earlier settings/account writes
+  // finish. Overlapping startup/alarm events then share the saved lastRun guard.
+  return enqueue(async () => {
+    await ensureAlarm();
+    const { autoSync, binding, syncTime = defaultSyncTime, lastRun } =
+      await store.get(['autoSync', 'binding', 'syncTime', 'lastRun']);
+    if (!autoSync || !binding) return;
+    const now = Date.now();
+    const scheduledToday = scheduledTimeToday(syncTime, now);
+    if (now < scheduledToday || Number(lastRun?.at ?? 0) >= scheduledToday) return;
+    await handle('sync');
+  });
 }
 
 async function readSongSnapshot() {
   const { account, song } = await readRecentSong();
-  await store.set({ neteaseAccount: account });
-  return { account, signature: song === null ? null : formatSignature(song) };
-}
-
-async function readSong() {
-  return (await readSongSnapshot()).signature;
+  const { artwork } = await store.get('artwork');
+  const snapshot = {
+    account, signature: song === null ? null : formatSignature(song),
+    songId: song?.id ?? null,
+    coverUrl: song?.coverUrl ?? (song?.id && artwork?.songId === song.id ? artwork.coverUrl : null), at: Date.now(),
+  };
+  await store.set({ neteaseAccount: account, songSnapshot: snapshot });
+  return snapshot;
 }
 
 function requireAccount(profile, binding) {
@@ -82,28 +96,35 @@ async function unbind() {
 
 async function sync(binding) {
   if (!binding) throw new Error('请先检查并绑定你的飞书账号。');
-  const target = await readSong();
+  const snapshot = await readSongSnapshot();
+  const target = snapshot.signature;
   if (target === null) return { status: 'no-song' };
+  const artwork = {
+    ...(snapshot.songId ? { songId: snapshot.songId } : {}),
+    ...(snapshot.coverUrl ? { coverUrl: snapshot.coverUrl } : {}),
+  };
   const profile = await readFeishuAccount();
   requireAccount(profile, binding);
   if (!binding.pending && target === binding.lastSyncedSignature) {
-    return { status: 'unchanged', signature: target };
+    return { status: 'unchanged', signature: target, ...artwork };
   }
   await store.set({ binding: { ...binding, pending: { target } } });
   await writeFeishu(target);
   const { pending, ...state } = binding;
   await store.set({ binding: { ...state, lastSyncedSignature: target } });
-  return { status: 'updated', signature: target };
+  return { status: 'updated', signature: target, ...artwork };
 }
 
 async function handle(action, message = {}) {
-  const { binding, autoSync, syncTime = defaultSyncTime, lastRun, neteaseAccount } =
-    await store.get(['binding', 'autoSync', 'syncTime', 'lastRun', 'neteaseAccount']);
+  const { binding, autoSync, syncTime = defaultSyncTime, lastRun, neteaseAccount, songSnapshot, artwork } =
+    await store.get(['binding', 'autoSync', 'syncTime', 'lastRun', 'neteaseAccount', 'songSnapshot', 'artwork']);
   switch (action) {
     case 'status':
       return { name: binding?.accountName,
         binding: binding ? { accountId: binding.accountId, accountName: binding.accountName } : null,
         autoSync: Boolean(autoSync), syncTime, lastRun, neteaseAccount,
+        songSnapshot: songSnapshot && !songSnapshot.coverUrl && songSnapshot.songId && artwork?.songId === songSnapshot.songId
+          ? { ...songSnapshot, coverUrl: artwork.coverUrl } : songSnapshot,
         ...(await chrome.storage.session.get(['checkedAccount', 'checkError'])) };
     case 'check': {
       await chrome.storage.session.set({ checkedAccount: null, checkError: null });
@@ -125,15 +146,25 @@ async function handle(action, message = {}) {
     case 'neteaseLogin':
       await openNeteaseLogin();
       return { opened: true };
+    case 'feishuLogin':
+      await chrome.tabs.create({ url: 'https://www.feishu.cn/messenger/', active: true });
+      return { opened: true };
     case 'schedule':
       if (!binding || typeof message.enabled !== 'boolean') throw new Error('请先绑定你的飞书账号。');
       {
         const time = normalizeSyncTime(message.time);
         await store.set({ autoSync: message.enabled, syncTime: time });
-        await chrome.alarms.clear(alarmName);
+        try {
+          await chrome.alarms.clear(alarmName);
+          await ensureAlarm();
+        } catch (error) {
+          await store.set({ autoSync: Boolean(autoSync), syncTime });
+          await chrome.alarms.clear(alarmName).catch(() => {});
+          await ensureAlarm().catch(() => {});
+          throw error;
+        }
+        return { autoSync: message.enabled, syncTime: time };
       }
-      await ensureAlarm();
-      return { autoSync: message.enabled, syncTime: normalizeSyncTime(message.time) };
     case 'sync':
       try {
         const result = await sync(binding);
@@ -148,10 +179,65 @@ async function handle(action, message = {}) {
   }
 }
 
+function enqueue(task, waitForReads = true) {
+  const blockers = [active, ...(waitForReads ? pendingReads.values() : [])];
+  const request = Promise.allSettled(blockers)
+    .then(task)
+    .finally(() => {
+      // An older request must not unlock a newer request queued behind it.
+      if (active === request) active = undefined;
+    });
+  active = request;
+  return request;
+}
+
+function refreshAlarm() {
+  if (!alarmRefresh) {
+    alarmRefresh = enqueue(ensureAlarm, false).finally(() => { alarmRefresh = undefined; });
+  }
+  return alarmRefresh;
+}
+
+async function artworkFor(value, force = false) {
+  const songId = normalizeSongId(value);
+  if (!songId) return { songId: null, coverUrl: null };
+  const { artwork } = await store.get('artwork');
+  if (!force && artwork?.songId === songId && artwork.coverUrl) return artwork;
+  if (!pendingCovers.has(songId)) {
+    const request = readSongCover(songId).then(async coverUrl => {
+      const result = { songId, coverUrl };
+      // A separate cache avoids replacing a newer song snapshot with a late
+      // artwork response. Only matching song IDs are combined for display.
+      if (coverUrl) await store.set({ artwork: result });
+      return result;
+    }).finally(() => { pendingCovers.delete(songId); });
+    pendingCovers.set(songId, request);
+  }
+  return pendingCovers.get(songId);
+}
+
 function run(action, message) {
-  if (active) return Promise.reject(new Error('扩展正在处理一个请求，请稍后再试。'));
-  active = handle(action, message).finally(() => { active = undefined; });
-  return active;
+  if (action === 'cover') return artworkFor(message?.songId, message?.force === true);
+  if (action === 'neteaseLogin' || action === 'feishuLogin') return handle(action, message);
+  // Each service has its own temporary cookie rule. Read one service at a time,
+  // but let NetEase and Feishu refresh independently and share in-flight reads.
+  if (action === 'status') {
+    // The popup can show its cached data even while a scheduled sync is running.
+    // Alarm reconciliation stays in the write queue and cannot delay this read.
+    refreshAlarm().catch(console.error);
+    return handle(action, message);
+  }
+  if (action === 'preview' || action === 'check') {
+    if (active) return active.catch(() => {}).then(() => run(action, message));
+    if (!pendingReads.has(action)) {
+      const request = handle(action, message).finally(() => { pendingReads.delete(action); });
+      pendingReads.set(action, request);
+    }
+    return pendingReads.get(action);
+  }
+  // Network/account writes wait for reads so cookie rules cannot change beneath
+  // a refresh. Scheduling only touches local settings and can finish immediately.
+  return enqueue(() => handle(action, message), action !== 'schedule');
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -164,13 +250,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== alarmName) return;
-  const { autoSync, syncTime = defaultSyncTime } = await store.get(['autoSync', 'syncTime']);
-  if (!autoSync) return;
-  await chrome.alarms.create(alarmName, { when: nextHongKongTime(syncTime) });
-  // A late alarm may arrive after sleep. Avoid a second run racing a manual operation.
-  if (active) await active.catch(() => {});
-  if ((await store.get('autoSync')).autoSync) await run('sync').catch(() => {});
+  await catchUpAfterBrowserStart().catch(console.error);
 });
 chrome.runtime.onStartup.addListener(() => catchUpAfterBrowserStart().catch(console.error));
 chrome.runtime.onInstalled.addListener(() => catchUpAfterBrowserStart().catch(console.error));
-ensureAlarm().catch(console.error);
+refreshAlarm().catch(console.error);

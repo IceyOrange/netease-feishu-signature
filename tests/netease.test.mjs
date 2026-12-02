@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readRecentSong, readSongCover } from '../chrome/netease.mjs';
+
+let recent;
+let cleanupCount = 0;
+let detail;
+let detailRequest;
+globalThis.chrome = {
+  cookies: { async getAll() { return [{ name: '__csrf', value: 'test-csrf' }]; } },
+  runtime: { id: 'test-extension' },
+  declarativeNetRequest: {
+    async updateSessionRules(rule) { if (rule.removeRuleIds) cleanupCount++; },
+  },
+};
+globalThis.fetch = async (url, options) => {
+  if (String(url).includes('/api/song/detail/')) {
+    detailRequest = { url: new URL(url), options };
+    return detail;
+  }
+  if (String(url).includes('/nuser/account/get')) {
+    return Response.json({ code: 200, account: { id: 1 }, profile: { nickname: '测试账号' } });
+  }
+  if (recent instanceof Error) throw recent;
+  return recent;
+};
+
+test('最近播放取播放时间最新的一首，兼容歌曲字段', async () => {
+  recent = Response.json({ code: 200, data: { list: [
+    { playTime: 100, data: { name: '旧歌曲', ar: [{ name: '旧歌手' }] } },
+    { playTime: 300, song: { name: ' 最新歌曲 ', artists: [{ name: '甲' }, { name: '乙' }] } },
+    { playTime: 200, data: { name: '中间歌曲', ar: [{ name: '歌手' }] } },
+  ] } });
+  assert.deepEqual(await readRecentSong(), {
+    account: { id: '1', name: '测试账号' }, song: { title: '最新歌曲', artist: '甲 / 乙' },
+  });
+});
+
+test('明确的空列表返回无最近播放', async () => {
+  recent = Response.json({ code: 200, data: { list: [] } });
+  assert.equal((await readRecentSong()).song, null);
+});
+
+test('从新旧专辑结构提取封面，升级为 HTTPS，图片缺失不影响歌曲', async () => {
+  for (const album of [
+    { al: { picUrl: 'http://p1.music.126.net/album/cover.jpg' } },
+    { album: { picUrl: 'https://p1.music.126.net/album/cover.jpg' } },
+    { album: { blurPicUrl: 'https://p1.music.126.net/album/cover.jpg' } },
+  ]) {
+    recent = Response.json({ code: 200, data: { list: [
+      { data: { name: '歌曲', ar: [{ name: '歌手' }], ...album } },
+    ] } });
+    assert.equal((await readRecentSong()).song.coverUrl, 'https://p1.music.126.net/album/cover.jpg');
+  }
+  recent = Response.json({ code: 200, data: { list: [
+    { data: { name: '歌曲', ar: [{ name: '歌手' }], al: { picUrl: 'https://example.com/cover.jpg' } } },
+  ] } });
+  assert.deepEqual((await readRecentSong()).song, { title: '歌曲', artist: '歌手' });
+});
+
+test('最近播放没有封面时保留歌曲 ID，详情补取只匹配该歌曲且不附带 Cookie', async () => {
+  recent = Response.json({ code: 200, data: { list: [
+    { resourceId: 123, data: { name: '无封面歌曲', ar: [{ name: '歌手' }] } },
+  ] } });
+  const { song } = await readRecentSong();
+  assert.equal(song.id, '123');
+  assert.equal(song.coverUrl, undefined);
+  detail = Response.json({ code: 200, songs: [
+    { id: 999, al: { picUrl: 'https://p1.music.126.net/wrong.jpg' } },
+    { id: 123, album: { picUrl: '//p2.music.126.net/correct.jpg' } },
+  ] });
+  assert.equal(await readSongCover(song.id), 'https://p2.music.126.net/correct.jpg');
+  assert.equal(detailRequest.url.searchParams.get('ids'), '[123]');
+  assert.equal(detailRequest.options.credentials, 'omit');
+  assert.equal(await readSongCover('not-a-song-id'), null);
+});
+
+test('封面详情失败保留 HTTP 或响应格式信息', async () => {
+  detail = new Response('', { status: 503 });
+  await assert.rejects(readSongCover('123'), /HTTP 503/);
+  detail = Response.json({ code: 200, songs: {} });
+  await assert.rejects(readSongCover('123'), /返回格式异常/);
+});
+
+test('异常返回格式不能被误判为没有歌曲', async () => {
+  recent = Response.json({ code: 200, data: {} });
+  await assert.rejects(readRecentSong(), /返回格式异常/);
+});
+
+test('接口失败保留操作名称和错误代码，并清除临时规则', async () => {
+  recent = Response.json({ code: 400, message: '请求参数错误' });
+  const before = cleanupCount;
+  await assert.rejects(readRecentSong(), /最近播放读取失败.*400.*请求参数错误/);
+  assert.equal(cleanupCount - before, 4);
+});
+
+test('不可解析的返回不会误报为未登录', async () => {
+  recent = new Response('<html>服务暂不可用</html>');
+  await assert.rejects(readRecentSong(), /无法识别的数据/);
+});
+
+test('登录失效给出登录提示', async () => {
+  recent = Response.json({ code: 301 });
+  await assert.rejects(readRecentSong(), /网页登录态/);
+});
+
+test('HTTP 和网络失败都保留最近播放上下文', async () => {
+  recent = new Response('', { status: 503 });
+  await assert.rejects(readRecentSong(), /最近播放读取失败.*HTTP 503/);
+  recent = new TypeError('Failed to fetch');
+  await assert.rejects(readRecentSong(), /最近播放读取失败.*网络请求失败/);
+});
