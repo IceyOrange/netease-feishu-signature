@@ -11,6 +11,10 @@ const modulus = BigInt('0x00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace
 const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const encoder = new TextEncoder();
 
+function loginRequired(message) {
+  return Object.assign(new Error(message), { code: 'NETEASE_LOGIN_REQUIRED' });
+}
+
 function base64(bytes) {
   let binary = '';
   for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
@@ -119,7 +123,7 @@ async function request(path, data, label) {
     const result = await response.json().catch(() => null);
     if (!result) throw new Error(label + '失败（网易云返回了无法识别的数据）。');
     if (Number(result.code) === 301 || Number(result.code) === -460) {
-      throw new Error('扩展未能识别网易云网页登录态，请在 music.163.com 页面确认已显示你的昵称后重试。');
+      throw loginRequired('扩展未能识别网易云网页登录态，请在 music.163.com 页面确认已显示你的昵称后重试。');
     }
     if (Number(result.code) !== 200) throw apiError(label, result);
     return result;
@@ -129,13 +133,36 @@ async function request(path, data, label) {
 }
 
 export async function readNeteaseAccount() {
-  const result = await request('/weapi/w/nuser/account/get', {}, '网易云账号读取');
-  const id = result.account?.id ?? result.profile?.userId;
-  const name = result.profile?.nickname;
-  if (!id || typeof name !== 'string' || !name.trim()) {
-    throw new Error('网易云音乐未返回可识别的账号。');
+  let emptySession = false;
+  for (const path of ['/weapi/w/nuser/account/get', '/weapi/nuser/account/get']) {
+    const result = await request(path, {}, '网易云账号读取');
+    const body = result.data ?? result;
+    const id = [body.account?.id, body.profile?.userId]
+      .map(value => typeof value === 'string' ? value.trim() : value)
+      .find(value => (Number.isSafeInteger(value) && value > 0) ||
+        (typeof value === 'string' && /^[1-9]\d*$/.test(value)));
+    emptySession = body.account === null && body.profile === null;
+    if (!id) continue;
+    let name = body.profile?.nickname;
+    // Some account responses identify the session but omit the public profile.
+    // Fetch that profile by the verified ID instead of treating it as logged out.
+    if (typeof name !== 'string' || !name.trim()) {
+      const detail = await request('/weapi/v1/user/detail/' + id, {}, '网易云昵称读取');
+      const profile = detail.profile ?? detail.data?.profile;
+      if (String(profile?.userId) !== String(id)) {
+        throw new Error('网易云昵称返回的账号不匹配，请刷新后重试。');
+      }
+      name = profile?.nickname;
+    }
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new Error('网易云已返回账号，但昵称缺失，请稍后刷新重试。');
+    }
+    return { id: String(id), name: name.trim() };
   }
-  return { id: String(id), name: name.trim() };
+  if (emptySession) {
+    throw loginRequired('网易云未返回已登录账号，请在当前 Chrome 打开 music.163.com，确认页面显示你的昵称后刷新扩展；仅登录桌面客户端或手机 App 不会同步网页登录态。');
+  }
+  throw new Error('网易云账号读取失败（返回数据缺少有效账号 ID），请稍后刷新重试。');
 }
 
 export async function readRecentSong() {

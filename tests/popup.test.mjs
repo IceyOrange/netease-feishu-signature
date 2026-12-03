@@ -149,6 +149,28 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(empty.get('song').classList.contains('has-song'), false);
   });
 
+  await t.test('网易云未登录在账号位置引导登录，清除旧展示，点击可打开登录页', async () => {
+    const responses = { preview: { ok: false, code: 'NETEASE_LOGIN_REQUIRED', message: '未登录详细提示' } };
+    const ui = await loadPopup({
+      state: { neteaseAccount: { name: '旧账号' }, songSnapshot: { signature: '🎵 旧歌曲 · 歌手' } },
+      responses,
+    });
+    assert.equal(ui.get('neteaseAccount').textContent, '点击登录');
+    assert.equal(ui.get('neteaseAccount').classList.contains('connected'), false);
+    assert.equal(ui.get('song').textContent, '登录后读取');
+    assert.equal(ui.get('coverFrame').hidden, true);
+    assert.equal(ui.get('status').classList.contains('error'), false);
+    await ui.fire('neteaseLogin');
+    assert.ok(ui.calls.some(call => call.action === 'neteaseLogin'));
+    await ui.fire('neteaseRefresh');
+    assert.equal(ui.get('neteaseAccount').textContent, '点击登录');
+    assert.equal(ui.get('status').classList.contains('error'), false);
+    responses.preview = { ok: true, result: { account: { name: '重新登录的账号' }, signature: null } };
+    await ui.fire('neteaseRefresh');
+    assert.equal(ui.get('neteaseAccount').textContent, '重新登录的账号');
+    assert.equal(ui.get('neteaseAccount').classList.contains('connected'), true);
+  });
+
   await t.test('后台音乐刷新完成不能清除用户操作的具体错误', async () => {
     const preview = deferred();
     const ui = await loadPopup({ responses: {

@@ -2,12 +2,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readRecentSong, readSongCover } from '../chrome/netease.mjs';
+import { readNeteaseAccount, readRecentSong, readSongCover } from '../chrome/netease.mjs';
 
 let recent;
 let cleanupCount = 0;
 let detail;
 let detailRequest;
+let accountResponses = [];
+let profileResponse;
+let accountPaths = [];
 globalThis.chrome = {
   cookies: { async getAll() { return [{ name: '__csrf', value: 'test-csrf' }]; } },
   runtime: { id: 'test-extension' },
@@ -21,11 +24,49 @@ globalThis.fetch = async (url, options) => {
     return detail;
   }
   if (String(url).includes('/nuser/account/get')) {
+    accountPaths.push(new URL(url).pathname);
+    if (accountResponses.length) return Response.json(accountResponses.shift());
     return Response.json({ code: 200, account: { id: 1 }, profile: { nickname: '测试账号' } });
   }
+  if (String(url).includes('/weapi/v1/user/detail/')) return Response.json(profileResponse);
   if (recent instanceof Error) throw recent;
   return recent;
 };
+
+test('账号空响应尝试备用接口，并兼容 data 包裹的账号', async () => {
+  accountPaths = [];
+  accountResponses = [
+    { code: 200, account: null, profile: null },
+    { code: 200, data: { profile: { userId: 12, nickname: ' 备用账号 ' } } },
+  ];
+  assert.deepEqual(await readNeteaseAccount(), { id: '12', name: '备用账号' });
+  assert.deepEqual(accountPaths, ['/weapi/w/nuser/account/get', '/weapi/nuser/account/get']);
+});
+
+test('已识别账号但没有昵称时，补取相同账号的资料', async () => {
+  accountResponses = [{ code: 200, account: { id: 12 }, profile: null }];
+  profileResponse = { code: 200, profile: { userId: 12, nickname: ' 补全昵称 ' } };
+  assert.deepEqual(await readNeteaseAccount(), { id: '12', name: '补全昵称' });
+  accountResponses = [{ code: 200, account: { id: 12 } }];
+  profileResponse = { code: 200, profile: { userId: 13, nickname: '其他账号' } };
+  await assert.rejects(readNeteaseAccount(), /账号不匹配/);
+});
+
+test('成功但未登录的响应提供网页登录指引，异常结构保留格式错误', async () => {
+  accountResponses = Array.from({ length: 2 }, () => ({ code: 200, account: null, profile: null }));
+  await assert.rejects(readNeteaseAccount(), /当前 Chrome.*昵称.*桌面客户端或手机 App/);
+  for (const id of [0, -1, {}, 'invalid', '0']) {
+    accountResponses = Array.from({ length: 2 }, () => ({ code: 200, account: { id }, profile: { nickname: '昵称' } }));
+    await assert.rejects(readNeteaseAccount(), /缺少有效账号 ID/);
+  }
+});
+
+test('账号请求失败时保留错误，不用备用接口掩盖网络或登录失败', async () => {
+  accountPaths = [];
+  accountResponses = [{ code: 301 }];
+  await assert.rejects(readNeteaseAccount(), /网页登录态/);
+  assert.equal(accountPaths.length, 1);
+});
 
 test('最近播放取播放时间最新的一首，兼容歌曲字段', async () => {
   recent = Response.json({ code: 200, data: { list: [

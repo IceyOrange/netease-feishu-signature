@@ -48,7 +48,16 @@ async function catchUpAfterBrowserStart() {
 }
 
 async function readSongSnapshot() {
-  const { account, song } = await readRecentSong();
+  let recent;
+  try {
+    recent = await readRecentSong();
+  } catch (error) {
+    if (error.code === 'NETEASE_LOGIN_REQUIRED') {
+      await store.remove(['neteaseAccount', 'songSnapshot', 'artwork']);
+    }
+    throw error;
+  }
+  const { account, song } = recent;
   const { artwork } = await store.get('artwork');
   const snapshot = {
     account, signature: song === null ? null : formatSignature(song),
@@ -244,7 +253,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return;
   run(message?.action, message).then(
     result => reply({ ok: true, result }),
-    error => reply({ ok: false, message: error.message }),
+    error => reply({ ok: false, message: error.message, ...(error.code ? { code: error.code } : {}) }),
   );
   return true;
 });

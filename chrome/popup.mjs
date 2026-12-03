@@ -82,7 +82,7 @@ function status(message = '', isError = false) {
 function accountStatus(id, name) {
   const element = byId(id);
   const connected = typeof name === 'string' && name.trim();
-  element.textContent = connected ? name.trim() : '待登录';
+  element.textContent = connected ? name.trim() : id === 'neteaseAccount' ? '点击登录' : '待登录';
   element.classList.toggle('connected', Boolean(connected));
   element.title = connected ? name.trim() : '';
 }
@@ -102,7 +102,16 @@ function showPreview({ account, signature, coverUrl, songId }) {
 
 async function send(action, fields) {
   const response = await chrome.runtime.sendMessage({ action, ...fields });
-  if (!response?.ok) throw new Error(response?.message || '扩展后台暂时无法连接。');
+  if (!response?.ok) {
+    const needsLogin = response?.code === 'NETEASE_LOGIN_REQUIRED';
+    if (needsLogin) {
+      accountStatus('neteaseAccount');
+      songStatus(null, '登录后读取');
+    }
+    throw Object.assign(new Error(needsLogin
+      ? '请点击网易云账号处的“点击登录”，登录后刷新。'
+      : response?.message || '扩展后台暂时无法连接。'), { code: response?.code });
+  }
   return response.result;
 }
 
@@ -146,7 +155,7 @@ async function work(task) {
   try {
     await task();
   } catch (error) {
-    status(error.message, true);
+    status(error.message, error.code !== 'NETEASE_LOGIN_REQUIRED');
   } finally {
     busy = false;
     updateControls();
@@ -270,15 +279,18 @@ async function initialize() {
   byId('song').setAttribute('aria-busy', 'true');
   updateControls();
   let previewError;
+  let previewNeedsLogin = false;
   let checkError;
   const refreshVersion = actionVersion;
   const showRefreshError = () => {
     if (!busy && actionVersion === refreshVersion) {
-      status(checkError || previewError || '', Boolean(checkError || previewError));
+      status(checkError || previewError || '', Boolean(checkError || (previewError && !previewNeedsLogin)));
     }
   };
   const preview = send('preview').then(showPreview).catch(error => {
     previewError = error.message;
+    previewNeedsLogin = error.code === 'NETEASE_LOGIN_REQUIRED';
+    if (previewNeedsLogin) return;
     if (!cached) songStatus(null, state.neteaseAccount ? '暂无法读取' : '登录后读取');
     else byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲；更新失败：${error.message}` : error.message;
   }).finally(() => {

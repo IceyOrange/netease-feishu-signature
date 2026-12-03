@@ -108,6 +108,25 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('网易云未登录跨消息传递状态码并清除身份与歌曲缓存', async () => {
+  const originalFetch = globalThis.fetch;
+  await local.set({ neteaseAccount: { name: '旧账号' }, songSnapshot: { signature: '旧歌曲' }, artwork: { songId: '1' } });
+  globalThis.fetch = async () => Response.json({ code: 301 });
+  try {
+    const response = await new Promise(resolve => onMessage(
+      { action: 'preview' },
+      { id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html') }, resolve,
+    ));
+    assert.equal(response.ok, false);
+    assert.equal(response.code, 'NETEASE_LOGIN_REQUIRED');
+    assert.equal(local.data.neteaseAccount, undefined);
+    assert.equal(local.data.songSnapshot, undefined);
+    assert.equal(local.data.artwork, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('绑定、定时、同步、改绑与解除绑定主链路', async () => {
   const checked = await send('check');
   assert.deepEqual(checked, { id: 'user_id:feishu-1', name: '示例一' });
