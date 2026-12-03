@@ -102,7 +102,7 @@ h2 { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; 
 
 .footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); margin-top: var(--space-lg); }
 .schedule-setting, .schedule-switch { display: flex; align-items: center; gap: var(--space-sm); }
-.schedule-switch { position: relative; cursor: pointer; }
+.schedule-switch { position: relative; cursor: pointer; margin-left: 6px; }
 .schedule-switch input { position: absolute; left: 0; width: 32px; height: 28px; margin: 0; opacity: 0; cursor: pointer; }
 .switch-track { display: block; width: 32px; height: 20px; flex-shrink: 0; padding: 3px; border-radius: 12px; background: oklch(84% .018 270); transition: background-color 160ms; }
 .switch-track::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px oklch(35% .02 270 / .12); transition: transform 160ms; }
