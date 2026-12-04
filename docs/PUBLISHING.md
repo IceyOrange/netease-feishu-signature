@@ -36,10 +36,10 @@ npm test
 ```bash
 mkdir -p dist
 cd chrome
-zip -r ../dist/netease-feishu-signature-3.0.2.zip . \
+zip -r ../dist/netease-feishu-signature-3.0.3.zip . \
   -x '*.DS_Store'
 cd ..
-zip -j dist/netease-feishu-signature-3.0.2.zip \
+zip -j dist/netease-feishu-signature-3.0.3.zip \
   LICENSE NOTICE TRADEMARKS.md
 ```
 
@@ -47,10 +47,10 @@ zip -j dist/netease-feishu-signature-3.0.2.zip \
 
 ## 4. GitHub Release
 
-1. 创建标签 `v3.0.2`。
-2. Release 标题使用 `网易云听歌同步飞书签名 3.0.2`。
-3. 发布说明引用 `CHANGELOG.md` 的 3.0.2 内容。
-4. 可附加 `dist/netease-feishu-signature-3.0.2.zip`，同时保留源码下载。
+1. 创建标签 `v3.0.3`。
+2. Release 标题使用 `网易云听歌同步飞书签名 3.0.3`。
+3. 发布说明引用 `CHANGELOG.md` 的 3.0.3 内容。
+4. 可附加 `dist/netease-feishu-signature-3.0.3.zip`，同时保留源码下载。
 
 ## 5. Chrome 应用商店说明
 
