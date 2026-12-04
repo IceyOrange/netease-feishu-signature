@@ -10,25 +10,46 @@ import {
 
 const alarmName = 'daily-signature-sync';
 const legacyAlarmNames = ['daily-hong-kong-sync', 'daily-10-hong-kong'];
+const retryDelayMs = 30 * 60 * 1000;
+const maxRetryAttempts = 3;
 const store = chrome.storage.local;
 let active;
 let alarmRefresh;
 const pendingReads = new Map();
 const pendingCovers = new Map();
 
+function desiredAlarmTime(syncTime, lastRun, now) {
+  const daily = nextSyncTime(syncTime, now);
+  const scheduledToday = scheduledTimeToday(syncTime, now);
+  const failedToday = lastRun?.status === 'error' && Number(lastRun.at ?? 0) >= scheduledToday;
+  if (!failedToday || Number(lastRun.retries ?? 0) > maxRetryAttempts) return daily;
+  const retryAt = Number(lastRun.at) + retryDelayMs;
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  // A retry that spills into tomorrow is unnecessary; the daily alarm covers it.
+  return retryAt <= endOfToday.getTime() && retryAt < daily ? retryAt : daily;
+}
+
 async function ensureAlarm() {
   for (const name of legacyAlarmNames) await chrome.alarms.clear(name);
-  const { autoSync, binding, syncTime = defaultSyncTime, timeZone } =
-    await store.get(['autoSync', 'binding', 'syncTime', 'timeZone']);
+  const { autoSync, binding, syncTime = defaultSyncTime, timeZone, lastRun } =
+    await store.get(['autoSync', 'binding', 'syncTime', 'timeZone', 'lastRun']);
   if (timeZone !== undefined) await store.remove('timeZone');
   if (!autoSync || !binding) {
     await chrome.alarms.clear(alarmName);
-  } else {
-    const existing = await chrome.alarms.get(alarmName);
-    const when = nextSyncTime(syncTime);
-    if (!existing || timeZone !== undefined || (existing.scheduledTime ?? existing.when) !== when) {
-      await chrome.alarms.create(alarmName, { when });
-    }
+    return;
+  }
+  const now = Date.now();
+  const existing = await chrome.alarms.get(alarmName);
+  const existingTime = existing?.scheduledTime ?? existing?.when;
+  const desired = desiredAlarmTime(syncTime, lastRun, now);
+  const overdue = typeof existingTime === 'number' && existingTime <= now;
+  const ranSinceExisting = Boolean(existing) && Number(lastRun?.at ?? 0) >= existingTime;
+  // A due alarm that has not produced a run yet may have been delayed by Chrome.
+  // Replacing it would silently skip the current day's sync, so leave it to fire.
+  const pendingDue = overdue && existingTime >= scheduledTimeToday(syncTime, now) && !ranSinceExisting;
+  if (!existing || timeZone !== undefined || (!pendingDue && existingTime !== desired)) {
+    await chrome.alarms.create(alarmName, { when: desired });
   }
 }
 
@@ -37,13 +58,22 @@ async function catchUpAfterBrowserStart() {
   // finish. Overlapping startup/alarm events then share the saved lastRun guard.
   return enqueue(async () => {
     await ensureAlarm();
-    const { autoSync, binding, syncTime = defaultSyncTime, lastRun } =
-      await store.get(['autoSync', 'binding', 'syncTime', 'lastRun']);
-    if (!autoSync || !binding) return;
-    const now = Date.now();
-    const scheduledToday = scheduledTimeToday(syncTime, now);
-    if (now < scheduledToday || Number(lastRun?.at ?? 0) >= scheduledToday) return;
-    await handle('sync');
+    try {
+      const { autoSync, binding, syncTime = defaultSyncTime, lastRun } =
+        await store.get(['autoSync', 'binding', 'syncTime', 'lastRun']);
+      if (!autoSync || !binding) return;
+      const now = Date.now();
+      const scheduledToday = scheduledTimeToday(syncTime, now);
+      if (now < scheduledToday) return;
+      if (lastRun?.status !== 'error' && Number(lastRun?.at ?? 0) >= scheduledToday) return;
+      if (lastRun?.status === 'error' && Number(lastRun.at) >= scheduledToday &&
+          now < Number(lastRun.at) + retryDelayMs) return;
+      await handle('sync');
+    } finally {
+      // After recording a due run, replace any delayed alarm with the next retry
+      // or tomorrow's daily schedule.
+      await ensureAlarm();
+    }
   });
 }
 
@@ -180,7 +210,13 @@ async function handle(action, message = {}) {
         await store.set({ lastRun: { ...result, at: Date.now() } });
         return result;
       } catch (error) {
-        await store.set({ lastRun: { status: 'error', message: error.message, at: Date.now() } });
+        const now = Date.now();
+        const failedToday = lastRun?.status === 'error' &&
+          Number(lastRun.at ?? 0) >= scheduledTimeToday(syncTime, now);
+        await store.set({ lastRun: {
+          status: 'error', message: error.message, at: now,
+          retries: failedToday ? Number(lastRun.retries ?? 0) + 1 : 1,
+        } });
         throw error;
       }
     default:

@@ -458,6 +458,120 @@ test('歌曲封面随预览、缓存与手动同步传递，空播放记录清�
   }
 });
 
+test('弹窗状态刷新不会取消已到期但延迟触发的闹钟', { timeout: 4000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const due = Date.parse('2026-12-02T14:30:00Z');
+  Date.now = () => Date.parse('2026-12-02T14:31:00Z');
+  Object.assign(local.data, {
+    binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+    autoSync: true, syncTime: '09:30',
+    lastRun: { status: 'updated', signature: '🎵 昨日 · 歌手', at: Date.parse('2026-12-01T14:30:00Z') },
+  });
+  alarms.set('daily-signature-sync', { name: 'daily-signature-sync', when: due });
+  let writes = 0;
+  globalThis.fetch = async (url, options) => {
+    if (url === 'https://internal-api-lark-api.feishu.cn/passport/users/details/' && options?.method === 'PUT') {
+      writes += 1;
+    }
+    return originalFetch(url, options);
+  };
+  try {
+    await send('status');
+    for (let i = 0; i < 4; i += 1) await setImmediate();
+    assert.equal(alarms.get('daily-signature-sync').when, due, '到期的闹钟应等待触发，不能被重排到次日');
+    await onAlarm({ name: 'daily-signature-sync' });
+    assert.equal(writes, 1, '延迟的闹钟触发后仍应完成当天同步');
+    assert.equal(alarms.get('daily-signature-sync').when, Date.parse('2026-12-03T14:30:00Z'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+  }
+});
+
+test('当天同步失败后按间隔重试，成功后恢复次日定时', { timeout: 4000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const firstDue = Date.parse('2026-12-02T14:30:00Z');
+  let failWrites = true;
+  let writes = 0;
+  Date.now = () => firstDue;
+  Object.assign(local.data, {
+    binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+    autoSync: true, syncTime: '09:30',
+    lastRun: { status: 'updated', signature: '🎵 昨日 · 歌手', at: Date.parse('2026-12-01T14:30:00Z') },
+  });
+  alarms.set('daily-signature-sync', { name: 'daily-signature-sync', when: firstDue });
+  globalThis.fetch = async (url, options) => {
+    if (url === 'https://internal-api-lark-api.feishu.cn/passport/users/details/' && options?.method === 'PUT') {
+      writes += 1;
+      if (failWrites) return Response.json({ code: 99 });
+    }
+    return originalFetch(url, options);
+  };
+  try {
+    await onAlarm({ name: 'daily-signature-sync' });
+    assert.equal(local.data.lastRun.status, 'error');
+    assert.equal(local.data.lastRun.retries, 1);
+    assert.equal(alarms.get('daily-signature-sync').when, firstDue + 30 * 60_000, '失败后安排 30 分钟后重试');
+
+    Date.now = () => Date.parse('2026-12-02T14:40:00Z');
+    await onStartup();
+    assert.equal(writes, 1, '未到重试时间不应重复写入');
+
+    failWrites = false;
+    Date.now = () => Date.parse('2026-12-02T15:00:00Z');
+    await onAlarm({ name: 'daily-signature-sync' });
+    assert.equal(local.data.lastRun.status, 'updated');
+    assert.equal(writes, 2);
+    assert.equal(alarms.get('daily-signature-sync').when, Date.parse('2026-12-03T14:30:00Z'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+  }
+});
+
+test('连续失败达到重试上限后回到次日定时', { timeout: 4000 }, async () => {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const firstDue = Date.parse('2026-12-02T14:30:00Z');
+  const expected = [
+    Date.parse('2026-12-02T15:00:00Z'),
+    Date.parse('2026-12-02T15:30:00Z'),
+    Date.parse('2026-12-02T16:00:00Z'),
+    Date.parse('2026-12-03T14:30:00Z'),
+  ];
+  Date.now = () => firstDue;
+  Object.assign(local.data, {
+    binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+    autoSync: true, syncTime: '09:30',
+    lastRun: { status: 'updated', signature: '🎵 昨日 · 歌手', at: Date.parse('2026-12-01T14:30:00Z') },
+  });
+  alarms.set('daily-signature-sync', { name: 'daily-signature-sync', when: firstDue });
+  globalThis.fetch = async (url, options) => {
+    if (url === 'https://internal-api-lark-api.feishu.cn/passport/users/details/' && options?.method === 'PUT') {
+      return Response.json({ code: 99 });
+    }
+    return originalFetch(url, options);
+  };
+  try {
+    for (const [index, at] of [
+      Date.parse('2026-12-02T14:30:00Z'),
+      Date.parse('2026-12-02T15:00:00Z'),
+      Date.parse('2026-12-02T15:30:00Z'),
+      Date.parse('2026-12-02T16:00:00Z'),
+    ].entries()) {
+      Date.now = () => at;
+      await onAlarm({ name: 'daily-signature-sync' });
+      assert.equal(local.data.lastRun.retries, index + 1);
+      assert.equal(alarms.get('daily-signature-sync').when, expected[index]);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+  }
+});
+
 test('缺失封面按 ID 补取并复用请求，晚到封面不会覆盖新歌缓存', async () => {
   const originalFetch = globalThis.fetch;
   const started = deferred();

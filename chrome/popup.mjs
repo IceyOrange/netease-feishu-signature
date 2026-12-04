@@ -178,10 +178,17 @@ byId('neteaseRefresh').addEventListener('click', () => work(async () => {
   showPreview(await send('preview'));
 }));
 byId('check').addEventListener('click', () => work(async () => {
+  checking = true;
   byId('pairing').hidden = true;
   bindingReady = false;
   checkedAccount = undefined;
-  showAccount(await send('check'));
+  updateControls();
+  try {
+    showAccount(await send('check'));
+  } finally {
+    checking = false;
+    updateControls();
+  }
 }));
 byId('bind').addEventListener('click', () => work(async () => {
   const result = await send('bind', { account: checkedAccount, replace: bound });

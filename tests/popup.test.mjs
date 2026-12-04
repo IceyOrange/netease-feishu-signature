@@ -346,4 +346,16 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(ui.get('auto').disabled, true);
     assert.equal(ui.get('scheduleState').textContent, '绑定飞书后开启');
   });
+
+  await t.test('手动核对账号时显示核对中状态', async () => {
+    const responses = {};
+    const ui = await loadPopup({ responses });
+    const pending = deferred();
+    responses.check = pending.promise;
+    await ui.fire('check');
+    assert.equal(ui.get('scheduleState').textContent, '核对账号中…');
+    pending.resolve({ ok: true, result: account });
+    await setImmediate();
+    assert.equal(ui.get('scheduleState').textContent, '已关闭');
+  });
 });
