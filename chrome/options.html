@@ -17,37 +17,40 @@
       </div>
     </header>
 
-    <section aria-labelledby="scheduleHeading">
-      <div class="heading">
-        <h2 id="scheduleHeading">每日同步 <span id="state"></span></h2>
-        <div id="pauseControls" class="group" hidden>
-          <span class="select"><select id="pauseDays" aria-label="暂停时长" disabled>
-            <option value="1">1 天</option>
-            <option value="3">3 天</option>
-            <option value="7">7 天</option>
-          </select></span>
-          <button id="pause" type="button" disabled>暂停同步</button>
-        </div>
-      </div>
-      <p id="nextAt" role="status">正在读取同步计划…</p>
-      <p id="pauseHint" hidden>暂停和恢复立即生效。暂停期间仍可点「立即同步」。</p>
-      <p id="pauseFeedback" class="error" role="alert"></p>
-    </section>
-
-    <form id="preferences">
+    <div class="tabs" role="tablist" aria-label="设置分类">
+      <button id="tab-schedule" type="button" role="tab" aria-controls="schedule" aria-selected="true">同步计划</button>
+      <button id="tab-signature" type="button" role="tab" aria-controls="signature" aria-selected="false" tabindex="-1">飞书签名</button>
+      <button id="tab-updates" type="button" role="tab" aria-controls="updates" aria-selected="false" tabindex="-1">插件更新</button>
+      <button id="tab-records" type="button" role="tab" aria-controls="records" aria-selected="false" tabindex="-1">运行记录</button>
+    </div>
+    <form id="preferences" novalidate>
       <fieldset id="fields" disabled>
-        <section aria-labelledby="timesHeading">
+        <section id="schedule" role="tabpanel" aria-labelledby="tab-schedule">
           <div class="heading">
-            <h2 id="timesHeading">同步时间</h2>
+            <div>
+              <h2 id="scheduleHeading">每日同步 <span id="state"></span></h2>
+              <p id="nextAt" role="status">正在读取同步计划…</p>
+            </div>
+            <div id="pauseControls" class="group" hidden>
+              <span class="select"><select id="pauseDays" aria-label="暂停时长" disabled>
+                <option value="1">1 天</option>
+                <option value="3">3 天</option>
+                <option value="7">7 天</option>
+              </select></span>
+              <button id="pause" type="button" disabled>暂停同步</button>
+            </div>
+          </div>
+          <p id="pauseFeedback" class="error" role="alert"></p>
+          <div class="group time-row">
+            <div id="times" role="group" aria-label="同步时间" aria-describedby="timeHint"></div>
             <button id="addTime" type="button"><span aria-hidden="true">＋</span>添加时间</button>
           </div>
-          <p>按电脑时间，每天最多同步 6 次。插件弹窗只显示第一个时间，其他时间也会生效。</p>
-          <div id="times"></div>
-          <div class="rule">
-            <label class="check"><input type="checkbox" id="weekdaysOnly">仅工作日同步（周一至周五）</label>
+          <p id="timeHint">按电脑本地时间，最多 6 个时段。</p>
+          <div class="group day-row">
+            <label class="check"><input type="checkbox" id="weekdaysOnly">仅工作日同步<span>周一至周五</span></label>
             <details id="exceptions">
-              <summary>手动设置休假和补班</summary>
-              <p id="datesHint">插件不会自动识别节假日。休假日不自动同步，补班日即使是周末也会同步。从日历添加，或直接输入多个日期，用换行或逗号隔开。</p>
+              <summary>休假和补班<span id="dateCount"></span></summary>
+              <p id="datesHint">节假日需手动设置。休假日跳过，补班日照常同步。多个日期用逗号或换行隔开。</p>
               <div class="date-fields">
                 <div>
                   <div class="heading date-heading">
@@ -70,7 +73,10 @@
           </div>
           <div class="rule">
             <div class="heading">
-              <label for="maxAgeHours">只同步最近听过的歌</label>
+              <div>
+                <label for="maxAgeHours">只同步最近听过的歌</label>
+                <p id="ageHint" hidden>超时或播放时间未知时，保留原签名。</p>
+              </div>
               <span class="select"><select id="maxAgeHours" aria-describedby="ageHint">
                 <option value="0">不限时间</option>
                 <option value="24">24 小时内</option>
@@ -78,16 +84,22 @@
                 <option value="168">7 天内</option>
               </select></span>
             </div>
-            <p id="ageHint">如果上次听歌已超过所选时间，或查不到播放时间，就保留原签名。「立即同步」不受影响。</p>
+          </div>
+          <div class="rule">
+            <label class="check"><input type="checkbox" id="notify" disabled>网易云需要重新登录时通知我</label>
+            <p class="indent">每日同步开启后，每次掉线提醒一次。</p>
+            <p class="error" id="feedback" role="status"></p>
           </div>
         </section>
 
-        <section aria-labelledby="signatureHeading">
+        <section id="signature" role="tabpanel" aria-labelledby="tab-signature" hidden>
           <div class="heading">
-            <h2 id="signatureHeading">飞书签名</h2>
+            <div>
+              <h2 id="signatureHeading">签名样式</h2>
+              <p>选中即保存。同步时会换成最近听的歌。</p>
+            </div>
             <button id="resetTemplate" type="button">恢复默认</button>
           </div>
-          <p>下面用橘子树的《海风来信》举例。同步时会自动换成你最近听的歌。</p>
           <div class="group presets" role="group" aria-label="选择签名样式">
             <button type="button" id="withNote">🎵 带音符</button>
             <button type="button" id="songFirst">歌名在前</button>
@@ -106,28 +118,23 @@
           </details>
         </section>
       </fieldset>
-      <div class="actions">
+      <div class="actions" id="actions" hidden>
         <span id="saveFeedback" role="status"></span>
         <button id="reload" type="button" hidden>重新读取</button>
-        <button class="primary" id="save" type="submit" disabled>保存同步设置</button>
+        <button class="primary" id="save" type="submit" disabled hidden>保存修改</button>
       </div>
     </form>
 
-    <section aria-labelledby="notifyHeading">
-      <h2 id="notifyHeading">登录提醒 <span class="immediate">更改后立即生效</span></h2>
-      <label class="check"><input type="checkbox" id="notify" disabled>网易云需要重新登录时，发送系统通知</label>
-      <p>开启每日同步后，每次掉线只提醒一次。点通知可重新登录网易云。</p>
-      <p>工具栏图标上的红色 ! 表示需要核对账号或上次每日同步未完成，橙色 … 表示暂时无法读取。</p>
-      <p class="error" id="feedback" role="status"></p>
-    </section>
-    <section id="updates" aria-labelledby="updateHeading">
+    <section id="updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
       <div class="heading">
-        <h2 id="updateHeading">插件更新 <span id="version"></span></h2>
+        <div>
+          <h2 id="updateHeading">插件更新 <span id="version"></span></h2>
+          <p id="updateStatus" role="status">正在读取版本…</p>
+        </div>
         <button type="button" id="checkUpdates" disabled>检查更新</button>
       </div>
-      <p id="updateStatus" role="status">正在读取版本…</p>
       <label class="check"><input type="checkbox" id="autoCheck" disabled>每天检查更新，有新版时提醒我</label>
-      <p>只有你点击更新才会下载安装。</p>
+      <p class="indent">只有你点击更新才会下载安装。</p>
       <div id="available" class="group" hidden>
         <button class="primary" id="install" type="button" hidden></button>
         <a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest" target="_blank" rel="noopener noreferrer">查看更新内容 ↗</a>
@@ -183,19 +190,25 @@
         <p>遇到系统文件提示？请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
       </details>
     </section>
-    <section aria-labelledby="lastHeading">
+    <section id="records" role="tabpanel" aria-labelledby="tab-records" hidden>
       <h2 id="lastHeading">最近一次同步</h2>
       <p id="lastSync" role="status">暂无同步记录</p>
       <div class="heading rule">
-        <h2 id="logHeading">网易云检查记录</h2>
+        <div>
+          <h2 id="logHeading">网易云检查记录</h2>
+          <p>只保留最近 20 条。清空后仍可查看上次同步结果。</p>
+        </div>
         <button id="clear" type="button" disabled>清空检查记录</button>
       </div>
-      <p>本机只保留最近 20 条。清空检查记录不会删除上次同步结果。</p>
       <p id="empty">暂无检查记录</p>
       <table hidden aria-labelledby="logHeading">
         <thead><tr><th>本地时间</th><th>检查原因</th><th>结果</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
+      <details>
+        <summary>工具栏图标上的标记是什么意思？</summary>
+        <p>红色 ! 表示需要核对账号或上次每日同步未完成。橙色 … 表示暂时无法读取。蓝色 ↑ 表示有新版可用。</p>
+      </details>
     </section>
   </main>
   <script type="module" src="options.mjs"></script>

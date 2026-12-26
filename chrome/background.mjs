@@ -382,15 +382,16 @@ function run(action, message) {
     }
     return pendingReads.get(action);
   }
-  // Network/account writes wait for reads so cookie rules cannot change beneath
-  // a refresh. Scheduling only touches local settings and can finish immediately.
+  // Local edits share the write queue and revision checks, but need no cookie
+  // rules. A slow account preview must not block saving or pausing a schedule.
+  const localEdit = action === 'schedule' || action === 'savePreferences' || action === 'pause';
   return enqueue(async () => {
     try {
       return await handle(action, { ...message, automatic: false, slot: undefined });
     } finally {
       if (action === 'sync') await ensureAlarm().catch(reportFailure);
     }
-  }, action !== 'schedule');
+  }, !localEdit);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

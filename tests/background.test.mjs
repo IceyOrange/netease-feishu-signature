@@ -1203,6 +1203,103 @@ async function configure(fields) {
   return send('savePreferences', { preferences: { ...preferences, ...fields }, revision });
 }
 
+test('网易云预览和飞书核对同时未返回时，设置仍能保存，旧设置不能覆盖新值', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t);
+  const before = await send('preferences');
+  const music = delayOneFetch('/nuser/account/get');
+  const feishu = delayOneFetch('/accounts/web/user');
+  const preview = send('preview');
+  const check = send('check');
+  try {
+    await Promise.all([music.started, feishu.started]);
+    const save = configure({ weekdaysOnly: true, template: '{title}' });
+    await setImmediate();
+    assert.equal(local.data.preferences?.weekdaysOnly, true);
+    const saved = await save;
+    await assert.rejects(send('savePreferences', before), /已变更/);
+    assert.deepEqual(await send('preferences'), saved);
+  } finally {
+    music.resume();
+    feishu.resume();
+    await Promise.allSettled([preview, check]);
+  }
+  assert.equal((await preview).signature, '测试歌曲');
+  assert.equal((await check).id, local.data.binding.accountId);
+  assert.equal(local.data.preferences.weekdaysOnly, true);
+  assert.equal(state.writes, 0);
+});
+
+test('暂停无需等待预览，迟到的掉线结果不会重启监控或发出通知', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t, '10:00');
+  state.account = null;
+  notifyAllowed = true;
+  const request = delayOneFetch('/nuser/account/get');
+  const preview = send('preview');
+  try {
+    await request.started;
+    const pause = send('pause', { days: 1 });
+    await setImmediate();
+    assert.ok(local.data.pausedUntil > state.now);
+    assert.equal((await pause).pausedUntil, local.data.pausedUntil);
+  } finally {
+    request.resume();
+    await assert.rejects(preview, /登录网易云网页版/);
+  }
+  await setImmediate();
+  assert.equal(local.data.musicSourceId, '163');
+  assert.equal(local.data.musicHealth, undefined);
+  assert.equal(alarms.has('netease-cookie-check'), false);
+  assert.ok(alarms.get('netease-health').when >= local.data.pausedUntil);
+  assert.equal(notices, 0);
+  assert.equal(state.writes, 0);
+});
+
+test('设置保存仍会排在正在执行的签名写入之后', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t);
+  const request = delayOneFetch('/accounts/web/user');
+  const job = onStartup();
+  await request.started;
+  const save = configure({ template: '{title}' });
+  try {
+    await setImmediate();
+    assert.equal(local.data.preferences, undefined);
+  } finally {
+    request.resume();
+    await Promise.all([job, save]);
+  }
+  assert.equal(state.signature, '🎵 测试歌曲 · 测试歌手');
+  assert.equal((await send('preferences')).preferences.template, '{title}');
+});
+
+test('工作日与调休保存后可再次读取，弹窗改时间、关停重启和切回每天均保留其他设置', async t => {
+  const state = monitorFixture(t);
+  state.now = Date.parse('2026-12-04T23:00Z'); // Friday evening in New York.
+  await send('preview');
+  const before = await send('preferences');
+  const working = await configure({
+    weekdaysOnly: true, times: ['09:30', '17:30'], skipDates: ['2026-12-07'], workDates: ['2026-12-06'],
+    maxAgeHours: 72, template: '{title}',
+  });
+  assert.equal(working.nextAt, Date.parse('2026-12-06T14:30Z'));
+  assert.equal((await send('preferences')).preferences.weekdaysOnly, true);
+  await send('schedule', { enabled: true, time: '10:15', musicId: '163' });
+  const expected = { ...working.preferences, times: ['10:15', '17:30'] };
+  const disabled = await send('schedule', { enabled: false, time: '09:30', revision: before.revision });
+  assert.equal(disabled.autoSync, false);
+  await onStartup();
+  assert.deepEqual((await send('preferences')).preferences, expected);
+  const enabled = await send('schedule', { enabled: true, time: '10:15', musicId: '163' });
+  assert.deepEqual(enabled.preferences, expected);
+  assert.equal(enabled.nextAt, Date.parse('2026-12-06T15:15Z'));
+  await configure({ weekdaysOnly: false });
+  await onStartup();
+  const daily = await send('preferences');
+  assert.deepEqual(daily.preferences, { ...expected, weekdaysOnly: false });
+  assert.equal(daily.nextAt, Date.parse('2026-12-05T15:15Z'));
+  assert.equal(alarms.get('daily-signature-sync').when, daily.nextAt);
+  assert.equal(state.writes, 0);
+});
+
 test('选项页和弹窗仅能发起各自的操作，旧标签页无法改写新设置或新绑定', async t => {
   const state = monitorFixture(t);
   for (const [page, action] of [['options.html', 'sync'], ['popup.html', 'pause'], ['other.html', 'savePreferences']]) {

@@ -24,6 +24,39 @@ let readVersion = 0;
 let readPending = false;
 let resumeTimer;
 
+const panels = ['schedule', 'signature', 'updates', 'records'];
+function selectPanel(name, { focus = false, remember = true } = {}) {
+  if (!panels.includes(name)) name = 'schedule';
+  if (remember) history.replaceState(null, '', '#' + name);
+  if (!dirty && !busy && !stale && state) feedback('');
+  for (const id of panels) {
+    const tab = byId('tab-' + id);
+    const selected = id === name;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    byId(id).hidden = !selected;
+  }
+  if (focus) byId('tab-' + name).focus();
+}
+
+panels.forEach((name, index) => {
+  const tab = byId('tab-' + name);
+  function activate(id) { selectPanel(id, { focus: true }); }
+  tab.addEventListener('click', () => activate(name));
+  tab.addEventListener('keydown', event => {
+    const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: panels.length - 1 }[event.key];
+    if (!Number.isInteger(target)) return;
+    event.preventDefault();
+    activate(panels[(target + panels.length) % panels.length]);
+  });
+});
+function showFromHash() { selectPanel(location.hash.slice(1), { remember: false }); }
+window.addEventListener('hashchange', showFromHash);
+showFromHash();
+window.addEventListener('beforeunload', event => {
+  if (dirty) event.preventDefault();
+});
+
 async function send(action, fields = {}) {
   const response = await chrome.runtime.sendMessage({ action, ...fields });
   if (!response?.ok) throw new Error(response?.message || '暂时无法读取设置，请关闭设置页后重新打开。');
@@ -31,6 +64,7 @@ async function send(action, fields = {}) {
 }
 
 function feedback(message, error = false) {
+  byId('actions').hidden = !message && !dirty && !stale;
   byId('saveFeedback').textContent = message;
   byId('saveFeedback').classList.toggle('error', error);
 }
@@ -40,23 +74,45 @@ function controls() {
   byId('fields').disabled = busy || !state;
   template.inert = byId('fields').disabled;
   byId('save').disabled = busy || !state || stale || !dirty;
-  byId('reload').hidden = !stale && Boolean(state);
+  byId('save').hidden = !dirty || stale;
+  byId('reload').hidden = !dirty && !stale && Boolean(state);
   byId('reload').disabled = busy;
-  byId('reload').textContent = dirty ? '放弃修改并重新读取' : '重新读取';
+  byId('reload').textContent = stale ? (dirty ? '放弃修改并重新读取' : '重新读取') : '撤销修改';
+  for (const id of ['weekdaysOnly', 'maxAgeHours', ...Object.keys(presets), 'resetTemplate']) {
+    byId(id).disabled = stale;
+  }
   byId('addTime').disabled = times.children.length >= 6;
   byId('pause').disabled = byId('pauseDays').disabled = busy || stale || !state?.autoSync;
 }
 
-function edited() {
-  dirty = true;
+// A half-entered time, date or signature must never be sent with a checkbox.
+function draftStatus() {
+  const saved = state.preferences;
+  const parts = [];
+  const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  const values = timeValues();
+  if (differs(values, saved.times)) parts.push('时间');
+  if (['skipDates', 'workDates'].some(key => differs(dateValues(key), saved[key]))) parts.push('日期');
+  if (readFormat(template) !== saved.template) parts.push('自定义签名');
+  dirty = parts.length > 0;
+  const skip = dateValues('skipDates').length;
+  const work = dateValues('workDates').length;
+  byId('dateCount').textContent = [skip && '休假 ' + skip + ' 天', work && '补班 ' + work + ' 天'].filter(Boolean).join(' · ');
+  byId('timeHint').textContent = values.length > 1 ? '弹窗仅显示第一个时间，其余时段也生效。' : '按电脑本地时间，最多 6 个时段。';
+  return dirty ? parts.join('、') + '尚未保存' : '';
+}
+
+function edited(message = '') {
+  if (!state) return;
+  const draft = draftStatus();
   controls();
-  if (!stale) feedback('有未保存的修改');
+  if (!stale) feedback([message, draft].filter(Boolean).join('。'));
 }
 
 function scheduleSummary() {
   const paused = state.autoSync && state.pausedUntil > Date.now();
   const displayTime = at => new Date(at).toLocaleString('zh-CN', {
-    year: 'numeric', month: 'long', day: 'numeric', weekday: 'short',
+    year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric', month: 'long', day: 'numeric', weekday: 'short',
     hour: '2-digit', minute: '2-digit', hour12: false,
   });
   byId('state').textContent = !state.autoSync ? '未开启' : paused ? '已暂停' : '已开启';
@@ -64,8 +120,7 @@ function scheduleSummary() {
   byId('pauseControls').hidden = !state.autoSync;
   byId('pauseDays').hidden = paused;
   byId('pause').textContent = paused ? '立即恢复' : '暂停同步';
-  byId('pauseHint').hidden = !state.autoSync;
-  const next = state.nextAt ? '下次同步预计在 ' + displayTime(state.nextAt) : '暂无待执行的同步';
+  const next = state.nextAt ? '下次同步 ' + displayTime(state.nextAt) : '暂无待执行的同步';
   byId('nextAt').textContent = !state.autoSync
     ? '点 Chrome 工具栏里的插件图标，核对网易云和飞书账号后开启「每日同步」。'
     : paused ? '将于 ' + displayTime(state.pausedUntil) + ' 恢复。' + next : next;
@@ -137,16 +192,39 @@ function preview() {
   }
 }
 
-for (const [id, value] of Object.entries({ ...presets, resetTemplate: defaultTemplate })) {
-  byId(id).addEventListener('click', () => {
-    setFormat(value);
-    preview();
-    edited();
-  });
+// Discrete choices commit immediately. Keep a separate draft for free-form edits.
+function choose(patch, confirmation) {
+  if (busy || stale || !state) return;
+  const saved = state.preferences;
+  if (patch.template) {
+    const draft = readFormat(template);
+    if (draft !== saved.template && draft !== patch.template &&
+        !window.confirm('切换样式会替换还没保存的自定义签名。确定替换吗？')) return;
+  }
+  if (Object.keys(patch).every(key => patch[key] === saved[key])) {
+    if (patch.template && readFormat(template) !== patch.template) {
+      setFormat(saved.template);
+      preview();
+      edited();
+    }
+    return;
+  }
+  const preferences = { ...saved, ...patch };
+  change('savePreferences', { preferences }, { patch, confirmation });
 }
+for (const [id, value] of Object.entries({ ...presets, resetTemplate: defaultTemplate })) {
+  byId(id).addEventListener('click', () => choose({ template: value }, '签名样式已保存'));
+}
+byId('weekdaysOnly').addEventListener('change', event =>
+  choose({ weekdaysOnly: event.target.checked }, event.target.checked ? '已保存，仅工作日同步' : '已保存，取消工作日限制'));
+byId('maxAgeHours').addEventListener('change', event =>
+  choose({ maxAgeHours: Number(event.target.value) }, '歌曲时效已保存'));
 template.addEventListener('input', preview);
 form.addEventListener('input', event => {
-  if (event.target.type !== 'date') edited();
+  const target = event.target;
+  if (target.type === 'date' || target.type === 'checkbox' ||
+      target === byId('maxAgeHours') || target === byId('pauseDays')) return;
+  edited();
 });
 const dateValues = id => byId(id).value.split(/[\s,，、]+/).filter(Boolean);
 for (const name of ['skipDates', 'workDates']) {
@@ -174,18 +252,24 @@ function readForm() {
   };
 }
 
+function showChoices(preferences) {
+  byId('weekdaysOnly').checked = preferences.weekdaysOnly;
+  byId('maxAgeHours').value = String(preferences.maxAgeHours);
+  byId('ageHint').hidden = !preferences.maxAgeHours;
+}
+
 function fillForm(preferences) {
   renderTimes(preferences.times);
-  byId('weekdaysOnly').checked = preferences.weekdaysOnly;
+  showChoices(preferences);
   for (const id of ['skipDates', 'workDates']) {
     byId(id).value = preferences[id].join('，');
     byId(id).setCustomValidity('');
   }
-  byId('maxAgeHours').value = String(preferences.maxAgeHours);
   setFormat(preferences.template);
   byId('customFormat').open = !Object.values(presets).includes(preferences.template);
   preview();
   stale = dirty = false;
+  draftStatus();
 }
 
 // Keep a draft intact when a popup, another tab or an alarm changes storage.
@@ -199,16 +283,17 @@ async function refresh(discard = false) {
   try {
     const incoming = await send('preferences');
     if (version !== readVersion) return;
+    state = incoming;
     if (discard || !dirty) {
-      if (discard || previous?.revision !== incoming.revision) {
+      if (discard || stale || previous?.revision !== incoming.revision) {
         fillForm(incoming.preferences);
         feedback('');
       }
     } else if (incoming.revision !== previous.revision) {
       stale = true;
+      showChoices(incoming.preferences);
       feedback('设置已在其他页面更改。请先复制要保留的修改，再重新读取。', true);
     }
-    state = incoming;
     scheduleSummary();
     controls();
   } catch (error) {
@@ -220,9 +305,14 @@ async function refresh(discard = false) {
   }
 }
 
-byId('reload').addEventListener('click', () => refresh(true));
+byId('reload').addEventListener('click', () => {
+  if (stale || !state) return refresh(true);
+  fillForm(state.preferences);
+  feedback('');
+  controls();
+});
 
-async function change(action, fields) {
+async function change(action, fields, immediate) {
   if (!state || busy || stale) return;
   const saving = action === 'savePreferences';
   const focused = document.activeElement;
@@ -233,13 +323,21 @@ async function change(action, fields) {
   if (saving) feedback('正在保存…');
   try {
     state = await send(action, { ...fields, revision: state.revision });
-    if (saving) {
+    if (immediate) {
+      showChoices(state.preferences);
+      if (immediate.patch.template) {
+        setFormat(state.preferences.template);
+        preview();
+      }
+      edited(immediate.confirmation);
+    } else if (saving) {
       fillForm(state.preferences);
       feedback('设置已保存');
     }
     scheduleSummary();
   } catch (error) {
     if (saving) {
+      if (immediate) showChoices(state.preferences);
       feedback(error.message, true);
       if (error.message.includes('日期')) byId('exceptions').open = true;
     } else {
@@ -263,9 +361,17 @@ byId('pause').addEventListener('click', () => {
 });
 form.addEventListener('submit', event => {
   event.preventDefault();
-  if (!dirty) return;
+  if (!dirty || stale || busy) return;
   const preferences = readForm();
+  const empty = preferences.times.indexOf('');
+  if (empty >= 0) {
+    selectPanel('schedule');
+    feedback('请填写或移除空白时间。', true);
+    times.querySelectorAll('input')[empty].focus();
+    return;
+  }
   if (!preview()) {
+    selectPanel('signature');
     byId('customFormat').open = true;
     feedback(byId('preview').textContent, true);
     template.focus();
@@ -278,6 +384,7 @@ form.addEventListener('submit', event => {
         throw new Error('同一天不能既是休假日又是补班日。');
       }
     } catch (error) {
+      selectPanel('schedule');
       byId('exceptions').open = true;
       const field = byId(name);
       field.setCustomValidity(error.message);
@@ -289,6 +396,7 @@ form.addEventListener('submit', event => {
   }
   const duplicate = preferences.times.findIndex((time, index, list) => list.indexOf(time) !== index);
   if (duplicate >= 0) {
+    selectPanel('schedule');
     feedback('同步时间不能重复，请修改或移除重复的时间。', true);
     times.querySelectorAll('input')[duplicate].focus();
     return;
