@@ -13,8 +13,12 @@
     <section>
       <label><input type="checkbox" id="notify">网易云需要重新登录时，发送系统通知</label>
       <p>开启每日同步后生效。每次掉线只提醒一次，点击通知可打开网易云网页版。</p>
-      <p>工具栏图标上的红色 ! 表示需要登录或核对账号，橙色 … 表示暂时无法读取。</p>
+      <p>工具栏图标上的红色 ! 表示需要核对账号或上次每日同步未完成，橙色 … 表示暂时无法读取。</p>
       <div id="feedback" role="status"></div>
+    </section>
+    <section>
+      <h2>最近一次同步</h2>
+      <p id="lastSync" role="status">暂无同步记录</p>
     </section>
     <section>
       <div class="heading"><h2>网易云检查记录</h2><button id="clear" type="button">清空记录</button></div>

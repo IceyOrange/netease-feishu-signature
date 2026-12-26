@@ -31,7 +31,16 @@ notify.addEventListener('change', async () => {
 });
 
 async function showLog() {
-  const { musicLog = [] } = await chrome.storage.local.get('musicLog');
+  const { musicLog = [], lastSync } = await chrome.storage.local.get(['musicLog', 'lastSync']);
+  const outcomes = {
+    updated: '飞书已接受请求', unchanged: '歌曲未变化，跳过写入', 'no-song': '暂无歌曲，跳过写入',
+    feishu: '飞书账号核对或写入失败', unconfirmed: '飞书未确认写入，请先核对签名', preview: '请刷新网易云账号',
+  };
+  const reason = lastSync?.reason ?? lastSync?.status;
+  byId('lastSync').textContent = lastSync
+    ? [new Date(lastSync.at).toLocaleString('zh-CN', { hour12: false }),
+      lastSync.automatic ? '每日同步' : '立即同步', outcomes[reason] ?? reasons[reason] ?? '同步失败'].join(' · ')
+    : '暂无同步记录';
   byId('rows').replaceChildren();
   byId('empty').hidden = Boolean(musicLog.length);
   document.querySelector('table').hidden = !musicLog.length;
@@ -46,7 +55,7 @@ async function showLog() {
 
 byId('clear').addEventListener('click', () => chrome.storage.local.remove('musicLog'));
 chrome.storage.local.onChanged.addListener(changes => {
-  if (changes.musicLog) showLog();
+  if (changes.musicLog || changes.lastSync) showLog();
 });
 chrome.permissions.onAdded.addListener(showPermission);
 chrome.permissions.onRemoved.addListener(showPermission);

@@ -59,7 +59,7 @@ async function loadPopup({ state = {}, responses = {} } = {}) {
   };
   const defaults = {
     status: { binding: { accountId: account.id, accountName: account.name }, autoSync: false, syncTime: '09:30', checkedAccount: account, ...state },
-    preview: { account: { name: '测试网易云用户' }, signature: '🎵 测试歌曲 · 测试歌手' },
+    preview: { account: { id: '163', name: '测试网易云用户' }, signature: '🎵 测试歌曲 · 测试歌手' },
     check: account,
     schedule: {},
     bind: { accountId: account.id, name: account.name, autoSync: false, status: 'bound' },
@@ -123,12 +123,14 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
       assert.ok(ui.calls.some(call => call.action === 'check'));
       check.resolve({ ok: true, result: account });
       await setImmediate();
-      assert.equal(ui.get('sync').disabled, false);
-      assert.equal(ui.get('auto').disabled, false);
+      assert.equal(ui.get('sync').disabled, true, '实时网易云核对完成前不能用缓存发起同步');
+      assert.equal(ui.get('auto').disabled, true);
       assert.equal(ui.get('song').attributes.get('aria-busy'), 'true');
-      preview.resolve({ ok: true, result: { account: { name: '最新账号' }, signature: '🎵 最新歌曲 · 歌手' } });
+      preview.resolve({ ok: true, result: { account: { id: '163', name: '最新账号' }, signature: '🎵 最新歌曲 · 歌手' } });
       await setImmediate();
       assert.equal(ui.get('song').textContent, '最新歌曲 · 歌手');
+      assert.equal(ui.get('sync').disabled, false);
+      assert.equal(ui.get('auto').disabled, false);
       assert.equal(ui.get('song').attributes.get('aria-busy'), 'false');
       assert.equal(ui.get('neteaseAccount').textContent, '最新账号');
     } finally {
@@ -144,7 +146,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(failed.get('song').textContent, '缓存歌曲 · 歌手');
     assert.match(failed.get('song').title, /上次读取.*更新失败/);
     assert.equal(failed.get('status').textContent, '音乐请求超时');
-    const empty = await loadPopup({ state, responses: { preview: { ok: true, result: { account: { name: '网易云用户' }, signature: null } } } });
+    const empty = await loadPopup({ state, responses: { preview: { ok: true, result: { account: { id: '163', name: '网易云用户' }, signature: null } } } });
     assert.equal(empty.get('song').textContent, '暂无最近播放');
     assert.equal(empty.get('song').classList.contains('has-song'), false);
   });
@@ -165,7 +167,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     await ui.fire('neteaseRefresh');
     assert.equal(ui.get('neteaseAccount').textContent, '点击登录');
     assert.equal(ui.get('status').classList.contains('error'), false);
-    responses.preview = { ok: true, result: { account: { name: '重新登录的账号' }, signature: null } };
+    responses.preview = { ok: true, result: { account: { id: '163', name: '重新登录的账号' }, signature: null } };
     await ui.fire('neteaseRefresh');
     assert.equal(ui.get('neteaseAccount').textContent, '重新登录的账号');
     assert.equal(ui.get('neteaseAccount').classList.contains('connected'), true);
@@ -191,19 +193,19 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const preview = deferred();
     const ui = await loadPopup({ responses: {
       preview: preview.promise,
-      sync: { ok: false, message: '签名同步失败' },
+      neteaseLogin: { ok: false, message: '登录页面打开失败' },
     } });
-    await ui.fire('sync');
-    assert.equal(ui.get('status').textContent, '签名同步失败');
-    preview.resolve({ ok: true, result: { account: { name: '网易云用户' }, signature: '🎵 新歌曲 · 歌手' } });
+    await ui.fire('neteaseLogin');
+    assert.equal(ui.get('status').textContent, '登录页面打开失败');
+    preview.resolve({ ok: true, result: { account: { id: '163', name: '网易云用户' }, signature: '🎵 新歌曲 · 歌手' } });
     await setImmediate();
-    assert.equal(ui.get('status').textContent, '签名同步失败');
+    assert.equal(ui.get('status').textContent, '登录页面打开失败');
   });
 
   await t.test('封面独立加载，失败保留歌曲，切换歌曲不会沿用旧封面', async () => {
     const url = 'https://p1.music.126.net/album/cover.jpg';
     const ui = await loadPopup({ responses: {
-      preview: { ok: true, result: { account: { name: '网易云用户' }, signature: '🎵 带封面的歌 · 歌手', coverUrl: url } },
+      preview: { ok: true, result: { account: { id: '163', name: '网易云用户' }, signature: '🎵 带封面的歌 · 歌手', coverUrl: url } },
       sync: { ok: true, result: { status: 'updated', signature: '🎵 没有封面的歌 · 歌手' } },
     } });
     assert.equal(ui.get('cover').src, url);
@@ -231,7 +233,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     }, responses: { preview: preview.promise } });
     assert.equal(ui.get('cover').src, url);
     assert.equal(ui.get('song').textContent, '缓存歌曲 · 歌手');
-    preview.resolve({ ok: true, result: { account: { name: '网易云用户' }, signature: null } });
+    preview.resolve({ ok: true, result: { account: { id: '163', name: '网易云用户' }, signature: null } });
     await setImmediate();
     assert.equal(ui.get('coverFrame').hidden, true);
     assert.equal(ui.get('cover').src, '');
@@ -241,7 +243,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const cover = deferred();
     const currentUrl = 'https://p1.music.126.net/current.jpg';
     const ui = await loadPopup({ responses: {
-      preview: { ok: true, result: { account: { name: '网易云用户' }, signature: '🎵 旧歌 · 歌手', songId: '123' } },
+      preview: { ok: true, result: { account: { id: '163', name: '网易云用户' }, signature: '🎵 旧歌 · 歌手', songId: '123' } },
       cover: cover.promise,
       sync: { ok: true, result: { status: 'updated', signature: '🎵 新歌 · 歌手', songId: '456', coverUrl: currentUrl } },
     } });
@@ -293,11 +295,11 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(ui.main.attributes.get('aria-busy'), 'false');
   });
 
-  await t.test('切换开关仍发送原来的每日定时消息', async () => {
+  await t.test('开启每日同步时传递已核对的网易云账号', async () => {
     const ui = await loadPopup();
     ui.get('auto').checked = true;
     await ui.fire('auto', 'change');
-    assert.deepEqual(ui.calls.at(-1), { action: 'schedule', enabled: true, time: '09:30' });
+    assert.deepEqual(ui.calls.at(-1), { action: 'schedule', enabled: true, time: '09:30', musicId: '163' });
     assert.equal(ui.get('scheduleState').textContent, '已开启');
   });
 
@@ -361,6 +363,48 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(ui.get('auto').checked, false);
     assert.equal(ui.get('auto').disabled, true);
     assert.equal(ui.get('scheduleState').textContent, '绑定飞书后开启');
+  });
+
+  await t.test('任一服务离线时仍可关闭已开启的每日同步，不能重开或写入', async () => {
+    for (const action of ['check', 'preview']) {
+      const ui = await loadPopup({ state: { autoSync: true },
+        responses: { [action]: { ok: false, message: '离线' } } });
+      assert.equal(ui.get('auto').disabled, false);
+      assert.equal(ui.get('sync').disabled, true);
+      assert.equal(ui.get('syncTime').disabled, true);
+      ui.get('auto').checked = false;
+      await ui.fire('auto', 'change');
+      assert.deepEqual(ui.calls.at(-1), { action: 'schedule', enabled: false, time: '09:30' });
+      assert.equal(ui.get('auto').disabled, true);
+    }
+  });
+
+  await t.test('手动操作携带预览身份，换号时清空歌曲并禁用写入直到刷新', async () => {
+    const ui = await loadPopup({ responses: { sync: { ok: false, code: 'NETEASE_ACCOUNT_CHANGED',
+      message: '请刷新', changedAccount: { id: '456', name: '另一个账号' } } } });
+    await ui.fire('sync');
+    assert.deepEqual(ui.calls.at(-1), { action: 'sync', musicId: '163' });
+    assert.equal(ui.get('sync').disabled, true);
+    assert.equal(ui.get('auto').disabled, true);
+    assert.equal(ui.get('song').textContent, '请核对账号');
+    await ui.fire('neteaseRefresh');
+    assert.equal(ui.get('sync').disabled, false);
+  });
+
+  await t.test('无播放记录时允许开启定时，不能点击立即同步', async () => {
+    const ui = await loadPopup({ responses: { preview: {
+      ok: true, result: { account: { id: '163', name: '示例' }, signature: null },
+    } } });
+    assert.equal(ui.get('auto').disabled, false);
+    assert.equal(ui.get('sync').disabled, true);
+  });
+
+  await t.test('弹窗重新打开后会提示此前后台写入失败或未确认', async () => {
+    for (const unconfirmed of [true, false]) {
+      const ui = await loadPopup({ state: { autoSync: true,
+        lastRun: { status: 'error', unconfirmed, message: '飞书更新签名失败' } } });
+      assert.match(ui.get('status').textContent, unconfirmed ? /核对签名/ : /飞书更新签名失败/);
+    }
   });
 
   await t.test('手动核对账号时显示核对中状态', async () => {

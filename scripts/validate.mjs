@@ -37,16 +37,23 @@ for (const name of readdirSync(chromeDir).filter(name => name.endsWith('.mjs')))
   execFileSync(process.execPath, ['--check', join(chromeDir, name)], { stdio: 'pipe' });
 }
 
+assert(manifest.options_ui?.page === 'options.html', '缺少扩展选项页');
+assert(manifest.action.default_popup === 'popup.html', '缺少弹窗入口');
+assert(existsSync(join(chromeDir, manifest.background.service_worker)), '缺少扩展后台');
 const html = readFileSync(join(chromeDir, 'popup.html'), 'utf8');
-const css = readFileSync(join(chromeDir, 'popup.css'), 'utf8');
+const options = readFileSync(join(chromeDir, 'options.html'), 'utf8');
+const css = ['popup.css', 'options.css'].map(file => readFileSync(join(chromeDir, file), 'utf8')).join('\n');
 const assets = [
-  ...Array.from(html.matchAll(/<(?:script|img|link)\b[^>]*\b(?:src|href)="([^"]+)"/g), match => match[1]),
+  ...Array.from((html + options).matchAll(/<(?:script|img|link)\b[^>]*\b(?:src|href)="([^"]+)"/g), match => match[1]),
   ...Array.from(css.matchAll(/url\(["']?([^"')]+)["']?\)/g), match => match[1]),
 ];
 for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
-  assert(existsSync(join(chromeDir, asset)), `弹窗缺少本地资源：${asset}`);
+  assert(existsSync(join(chromeDir, asset)), `扩展缺少本地资源：${asset}`);
 }
 
+for (const id of ['notify', 'feedback', 'lastSync', 'rows', 'empty', 'clear']) {
+  assert(options.includes(`id="${id}"`), `options.html 缺少 #${id}`);
+}
 for (const id of ['neteaseLogin', 'song', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
   assert(html.includes(`id="${id}"`), `popup.html 缺少 #${id}`);
 }

@@ -44,3 +44,37 @@ test('HTTP、飞书与网络失败都保留错误并清理规则', async () => {
     networkFailure = false;
   }
 });
+
+test('写入要求明确且一致的成功码，无效、否定和冲突响应均不能确认成功', async () => {
+  for (responseBody of [{ code: 0 }, { code: '0' }, { BaseResp: { StatusCode: 0 } }]) {
+    assert.equal((await writeFeishu('test')).status, 'submitted');
+  }
+  for (responseBody of [null, {}, [], true, 0, 'ok', { success: true }, { code: false },
+    { code: null }, { BaseResp: {} }, { code: 0, BaseResp: {} }]) {
+    await assert.rejects(writeFeishu('test'), { code: 'FEISHU_UNCONFIRMED' });
+  }
+  for (responseBody of [{ success: false }, { ok: false }, { error: 'no' }, { code: 0, success: false },
+    { code: 0, data: { success: false } }, { code: 0, BaseResp: { StatusCode: 12 } }]) {
+    await assert.rejects(writeFeishu('test'), /更新签名失败/);
+  }
+  assert.deepEqual(rules.at(-1), { removeRuleIds: [1] });
+});
+
+test('非 JSON 响应保留未知状态，不泄漏响应内容', async t => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => new Response('<html>private</html>');
+  await assert.rejects(writeFeishu('test'), { code: 'FEISHU_UNCONFIRMED' });
+  assert.deepEqual(rules.at(-1), { removeRuleIds: [1] });
+});
+
+test('核对账号时飞书会话切换不会发出写入请求', async t => {
+  const { prepareFeishuWrite } = await import('../chrome/feishu.mjs');
+  const get = chrome.cookies.get;
+  t.after(() => { chrome.cookies.get = get; });
+  responseBody = { code: 0, data: { user: { user_id: '1', name: '示例' } } };
+  const { submit } = await prepareFeishuWrite();
+  chrome.cookies.get = async () => ({ value: 'other-test-session' });
+  await assert.rejects(submit('test'), /飞书登录状态发生变化/);
+  assert.equal(request.url, 'https://login.feishu.cn/accounts/web/user');
+});

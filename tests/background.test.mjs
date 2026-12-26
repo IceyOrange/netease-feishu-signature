@@ -150,37 +150,38 @@ test('绑定、定时、同步、改绑与解除绑定主链路', async () => {
   assert.deepEqual(checked, { id: 'user_id:feishu-1', name: '示例一' });
 
   const bound = await send('bind', { account: checked });
+  await send('preview');
   assert.equal(bound.status, 'bound');
   assert.equal(local.data.binding.accountId, checked.id);
   const originalNow = Date.now;
   Date.now = () => Date.parse('2026-12-01T00:00:00Z');
   try {
     local.data.timeZone = 'Asia/Hong_Kong';
-    const schedule = await send('schedule', { enabled: true, time: '09:30' });
+    const schedule = await send('schedule', { enabled: true, musicId: '163', time: '09:30' });
     assert.equal(schedule.timeZone, undefined);
     assert.equal(local.data.timeZone, undefined, '移除旧版手选时区');
     assert.equal(alarms.get('daily-signature-sync').when, nextSyncTime('09:30'));
     await send('status');
     await assert.rejects(send('feishuPreview'), /无法识别/);
     const oldAlarm = alarms.get('daily-signature-sync').when;
-    await assert.rejects(send('schedule', { enabled: true, time: '25:00' }), /有效的每日同步时间/);
+    await assert.rejects(send('schedule', { enabled: true, musicId: '163', time: '25:00' }), /有效的每日同步时间/);
     assert.equal(alarms.get('daily-signature-sync').when, oldAlarm);
     await send('schedule', { enabled: false, time: '20:00' });
     failNextAlarm = true;
-    await assert.rejects(send('schedule', { enabled: true, time: '10:00' }), /闹钟创建失败/);
+    await assert.rejects(send('schedule', { enabled: true, musicId: '163', time: '10:00' }), /闹钟创建失败/);
     assert.equal(local.data.autoSync, false);
     assert.equal(local.data.syncTime, '20:00');
     assert.equal(alarms.has('daily-signature-sync'), false);
-    await send('schedule', { enabled: true, time: '09:30' });
+    await send('schedule', { enabled: true, musicId: '163', time: '09:30' });
     failNextAlarm = true;
-    await assert.rejects(send('schedule', { enabled: true, time: '10:00' }), /闹钟创建失败/);
+    await assert.rejects(send('schedule', { enabled: true, musicId: '163', time: '10:00' }), /闹钟创建失败/);
     assert.equal(local.data.autoSync, true);
     assert.equal(alarms.get('daily-signature-sync').when, oldAlarm);
   } finally {
     Date.now = originalNow;
   }
 
-  const synced = await send('sync');
+  const synced = await send('sync', { musicId: '163' });
   assert.deepEqual(synced, { status: 'updated', signature: '🎵 测试歌曲 · 测试歌手' });
   assert.equal(local.data.binding.lastSyncedSignature, synced.signature);
 
@@ -349,13 +350,13 @@ test('已有同步任务时正常排队保存，单个失败不会阻断后续�
     }
     return originalFetch(url, options);
   };
-  const pending = [observe(send('sync'))];
+  const pending = [observe(send('sync', { musicId: '163' }))];
   try {
     await started.promise;
     pending.push(
       observe(send('schedule', { enabled: false, time: '18:20' })),
-      observe(send('schedule', { enabled: true, time: '25:00' })),
-      observe(send('schedule', { enabled: true, time: '19:40' })),
+      observe(send('schedule', { enabled: true, musicId: '163', time: '25:00' })),
+      observe(send('schedule', { enabled: true, musicId: '163', time: '19:40' })),
     );
     release.resolve();
     const results = await Promise.all(pending);
@@ -385,7 +386,7 @@ test('同步进行时重复打开仍立即读取缓存，刷新等待后正常�
     }
     return originalFetch(url, options);
   };
-  const pending = [send('sync')];
+  const pending = [send('sync', { musicId: '163' })];
   try {
     await started.promise;
     let received = 0;
@@ -464,7 +465,7 @@ test('歌曲封面随预览、缓存与手动同步传递，空播放记录清�
     assert.equal(urls.length, 2, '复用现有两次音乐请求，不额外查询封面');
     assert.equal(preview.coverUrl, coverUrl);
     assert.equal(local.data.songSnapshot.coverUrl, coverUrl);
-    const result = await send('sync');
+    const result = await send('sync', { musicId: '163' });
     assert.equal(result.signature, '🎵 封面测试歌曲 · 歌手');
     assert.equal(result.coverUrl, coverUrl);
     empty = true;
@@ -656,7 +657,10 @@ function monitorFixture(t, time = '09:30') {
       state.history++;
       if (state.restricted) return Response.json({ code: -460, message: '私密数据' });
     }
-    if (options?.method === 'PUT') state.writes++;
+    if (options?.method === 'PUT') {
+      state.writes++;
+      if (state.response) return Response.json(state.response);
+    }
     return originalFetch(url, options);
   };
   t.after(() => {
@@ -808,12 +812,12 @@ test('手动尝试失败不覆盖待恢复的自动任务，关掉同步后不�
   state.account = null;
   await onStartup();
   const pending = local.data.lastRun;
-  await assert.rejects(send('sync'), /未返回已登录账号/);
+  await assert.rejects(send('sync', { musicId: '163' }), /先刷新网易云/);
   assert.equal(local.data.lastRun, pending);
   await send('schedule', { enabled: false, time: '09:30' });
   state.account = 456;
   await send('preview');
-  await send('schedule', { enabled: true, time: '09:30' });
+  await send('schedule', { enabled: true, musicId: '456', time: '09:30' });
   await fireAlarm('netease-cookie-check');
   assert.equal(state.writes, 0);
   assert.equal(local.data.musicSourceId, '456');
@@ -836,4 +840,182 @@ test('打开登录页后没有收到 Cookie 事件也能恢复，持续未登录
   await fireAlarm('netease-cookie-check');
   assert.equal(state.writes, 1);
   assert.equal(alarms.has('netease-cookie-check'), false);
+});
+
+test('关闭定时后手动同步仍核对预览账号，换号时不会读取新账号的历史或写入', async t => {
+  const state = monitorFixture(t);
+  await send('schedule', { enabled: false, time: '09:30' });
+  const { account } = await send('preview');
+  state.account = 456;
+  await assert.rejects(send('sync', { musicId: account.id, automatic: true }), /账号已切换.*未写入/);
+  assert.equal(state.history, 1);
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.songSnapshot, undefined);
+  const next = await send('preview');
+  await assert.rejects(send('sync', { musicId: account.id }), /刷新网易云/);
+  await send('sync', { musicId: next.account.id });
+  assert.equal(state.writes, 1);
+});
+
+test('未核对来源或收到过期弹窗消息时拒绝写入和启用定时', async t => {
+  const state = monitorFixture(t);
+  await send('schedule', { enabled: false, time: '09:30' });
+  await assert.rejects(send('sync'), /刷新网易云/);
+  await assert.rejects(send('schedule', { enabled: true, time: '09:30', musicId: '163' }), /刷新网易云/);
+  await send('preview');
+  await assert.rejects(send('schedule', { enabled: true, time: '09:30', musicId: '456' }), /刷新网易云/);
+  await assert.rejects(send('sync', { automatic: true }), /刷新网易云/);
+  assert.equal(local.data.autoSync, false);
+  assert.equal(alarms.has('daily-signature-sync'), false);
+  assert.equal(state.writes, 0);
+});
+
+test('旧版每日任务没有可迁移的网易云账号时不会认领后来登录的账号', async t => {
+  const state = monitorFixture(t);
+  delete local.data.neteaseAccount;
+  await onStartup();
+  state.account = 456;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(local.data.musicSourceId, undefined);
+  assert.equal(state.writes, 0);
+  assert.equal(state.history, 0);
+});
+
+test('飞书明确拒绝不会缓存成功，后台失败角标在音乐预览后保留，成功后清除', async t => {
+  const state = monitorFixture(t);
+  state.response = { success: false, error: 'private error' };
+  await onStartup();
+  assert.equal(local.data.binding.lastSyncedSignature, undefined);
+  assert.equal(local.data.lastRun.status, 'error');
+  assert.equal(JSON.stringify(local.data).includes('private error'), false);
+  assert.deepEqual(local.data.lastSync, { status: 'error', at: state.now, automatic: true, reason: 'feishu' });
+  assert.equal(badge, '!');
+  await send('preview');
+  assert.equal(badge, '!');
+  assert.equal(notices, 0);
+  state.response = { BaseResp: { StatusCode: '0' } };
+  state.now += 30 * 60_000;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(local.data.lastSync.status, 'updated');
+  assert.equal(badge, '');
+  assert.equal(state.writes, 2);
+});
+
+test('飞书未明确确认时保留未知结果，当天不盲目重试', async t => {
+  const state = monitorFixture(t);
+  state.response = {};
+  await onStartup();
+  assert.equal(local.data.binding.lastSyncedSignature, undefined);
+  assert.equal(local.data.lastRun.unconfirmed, true);
+  assert.equal(local.data.lastSync.reason, 'unconfirmed');
+  assert.equal(alarms.get('daily-signature-sync').when, nextSyncTime('09:30'));
+  assert.equal(badge, '!');
+  state.now += 31 * 60_000;
+  await onStartup();
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 1);
+  state.response = { code: 0 };
+  await send('sync', { musicId: '163' });
+  assert.equal(state.writes, 2);
+  assert.equal(badge, '');
+});
+
+test('登录复查先遇到其他账号仍继续有限复查，只有原账号可以恢复', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  await send('neteaseLogin');
+  state.account = 456;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 0);
+  assert.equal(alarms.get('netease-cookie-check').delayInMinutes, 1.5);
+  state.account = 163;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 1);
+  assert.equal(alarms.has('netease-cookie-check'), false);
+});
+
+test('同一签名手动可以重写，次日自动任务仍会跳过', async t => {
+  const state = monitorFixture(t);
+  await send('preview');
+  for (let index = 0; index < 2; index++) {
+    assert.equal((await send('sync', { musicId: '163' })).status, 'updated');
+  }
+  state.now += 24 * 60 * 60_000;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 2);
+  assert.equal(local.data.lastSync.status, 'unchanged');
+});
+
+test('解绑清除本机账号、歌曲、结果和检查记录，晚到的封面也不能写回', async t => {
+  const state = monitorFixture(t);
+  await send('check');
+  await onStartup();
+  const started = deferred();
+  const release = deferred();
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (!url.includes('/api/song/detail/')) return previous(url, options);
+    started.resolve();
+    await release.promise;
+    return Response.json({ code: 200, songs: [{ id: 123, al: { picUrl: 'https://p2.music.126.net/x.jpg' } }] });
+  };
+  const request = send('cover', { songId: '123' });
+  await started.promise;
+  await send('unbind');
+  release.resolve();
+  await request;
+  assert.equal(state.writes, 1);
+  assert.deepEqual(local.data, { syncTime: '09:30' });
+  assert.deepEqual(session.data, {});
+  assert.equal(alarms.size, 0);
+});
+
+test('延迟的预检与每日闹钟同时到达时只查一次网易云', async t => {
+  const state = monitorFixture(t);
+  alarms.set('daily-signature-sync', { when: state.now });
+  await fireAlarm('netease-health');
+  assert.equal(state.writes, 0);
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.accounts, 1);
+  assert.equal(state.writes, 1);
+});
+
+test('手动失败后当日再启用定时，不会在半小时后意外重试或启动补跑', async t => {
+  const state = monitorFixture(t);
+  await send('schedule', { enabled: false, time: '09:30' });
+  await send('preview');
+  state.response = { code: 99 };
+  await assert.rejects(send('sync', { musicId: '163' }), /更新签名失败/);
+  assert.equal(local.data.lastRun, undefined);
+  assert.equal(local.data.lastSync.automatic, false);
+  await send('schedule', { enabled: true, musicId: '163', time: '09:30' });
+  assert.equal(alarms.get('daily-signature-sync').when, nextSyncTime('09:30'));
+  state.response = { code: 0 };
+  state.now += 31 * 60_000;
+  await onStartup();
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 1);
+});
+
+test('手动写入结果不明时也会取消旧的定时重试', async t => {
+  const state = monitorFixture(t);
+  state.response = { code: 99 };
+  await onStartup();
+  assert.equal(local.data.lastRun.retries, 1);
+  state.response = {};
+  await assert.rejects(send('sync', { musicId: '163' }), /核对签名/);
+  assert.equal(alarms.get('daily-signature-sync').when, nextSyncTime('09:30'));
+  state.now += 31 * 60_000;
+  await onStartup();
+  assert.equal(state.writes, 2);
+});
+
+test('明天的闹钟不会一直推迟今天已到期的账号检查', async t => {
+  const state = monitorFixture(t);
+  alarms.set('daily-signature-sync', { scheduledTime: nextSyncTime('09:30') });
+  await fireAlarm('netease-health');
+  assert.equal(state.accounts, 1);
+  assert.equal(state.writes, 0);
+  assert.ok(alarms.get('netease-health').when > state.now + 30_000);
 });

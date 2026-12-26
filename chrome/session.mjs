@@ -13,6 +13,8 @@ const labels = {
   login: ['!', '#C52F3B', '请重新登录网易云音乐'],
   changed: ['!', '#C52F3B', '网易云账号已切换，自动同步已暂停'],
   temporary: ['…', '#B36200', '网易云暂时无法读取'],
+  sync: ['!', '#C52F3B', '上次每日同步未完成，点击查看原因'],
+  uncertain: ['!', '#C52F3B', '飞书未确认写入，请先在飞书核对签名'],
   ok: ['', '', '网易云听歌同步飞书签名'],
 };
 
@@ -29,7 +31,8 @@ async function canNotify() {
 
 async function display(health, enabled) {
   const state = enabled ? health?.state ?? 'ok' : 'ok';
-  await badge(state);
+  if (enabled) await restoreBadge();
+  else await badge('ok');
   if (!(await canNotify())) return;
   if (state !== 'login') {
     await chrome.notifications.clear(notificationId);
@@ -82,8 +85,16 @@ export async function stopHealth() {
 }
 
 export async function restoreBadge() {
-  const { autoSync, binding, musicHealth } = await store.get(['autoSync', 'binding', 'musicHealth']);
-  await badge(autoSync && binding ? musicHealth?.state ?? 'ok' : 'ok').catch(() => {});
+  const { autoSync, binding, musicHealth, lastRun } =
+    await store.get(['autoSync', 'binding', 'musicHealth', 'lastRun']);
+  let state = 'ok';
+  if (autoSync && binding) {
+    state = musicHealth?.state ?? 'ok';
+    if (state === 'ok' && lastRun?.status === 'error') {
+      state = lastRun.unconfirmed ? 'uncertain' : 'sync';
+    }
+  }
+  await badge(state).catch(() => {});
 }
 
 export async function cookieChanged({ cookie, removed, cause }) {
@@ -112,7 +123,7 @@ export async function continueLoginChecks() {
   const { loginChecks } = await chrome.storage.session.get('loginChecks');
   if (!loginChecks) return;
   const { autoSync, binding, musicHealth } = await store.get(['autoSync', 'binding', 'musicHealth']);
-  if (!autoSync || !binding || musicHealth?.state !== 'login') {
+  if (!autoSync || !binding || !['login', 'changed', 'temporary'].includes(musicHealth?.state)) {
     await chrome.storage.session.remove('loginChecks');
     return;
   }
@@ -139,13 +150,15 @@ function failureType(error) {
   }
 }
 
-export async function observeMusic(source, read) {
+export async function observeMusic(source, read, previewId) {
   let result;
   let error;
   try {
     const { autoSync, musicSourceId, neteaseAccount } =
       await store.get(['autoSync', 'musicSourceId', 'neteaseAccount']);
-    result = await read(autoSync ? musicSourceId ?? neteaseAccount?.id : undefined);
+    const expected = autoSync ? musicSourceId ?? neteaseAccount?.id : previewId;
+    if (autoSync && !expected) throw new Error('请关闭每日同步，刷新网易云账号后重新开启。');
+    result = await read(expected);
   } catch (failure) {
     error = failure;
   }
@@ -154,11 +167,14 @@ export async function observeMusic(source, read) {
   const enabled = Boolean(autoSync && binding);
   const account = result?.account ?? error?.changedAccount;
   // Migrate the last known account before a confirmed logout clears its cache.
-  const expected = musicSourceId ?? neteaseAccount?.id ?? account?.id;
+  const expected = musicSourceId ?? neteaseAccount?.id;
   const updates = {};
   if (enabled && expected) {
     updates.musicSourceId = expected;
     if (account && account.id !== expected) error = accountChanged(account);
+  }
+  if (!enabled && error?.code === 'NETEASE_ACCOUNT_CHANGED') {
+    error.message = '网易云账号已切换，未写入飞书。请刷新并核对账号后重试。';
   }
   const reason = error ? failureType(error) : 'ok';
   const state = ['ok', 'login', 'changed'].includes(reason) ? reason : 'temporary';

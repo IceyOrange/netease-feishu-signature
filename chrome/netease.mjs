@@ -188,7 +188,7 @@ export async function readNeteaseAccount(context = {}) {
 }
 
 export function accountChanged(account) {
-  return Object.assign(new Error('网易云账号已切换。请登录原账号，或关闭再开启每日同步以使用新账号。'),
+  return Object.assign(new Error('网易云账号已切换。请登录原账号。如需换号，请关闭每日同步，刷新网易云并核对后再开启。'),
     { code: 'NETEASE_ACCOUNT_CHANGED', changedAccount: account });
 }
 

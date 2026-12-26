@@ -77,7 +77,7 @@ h1 { font-size: 17px; font-weight: 650; letter-spacing: -.02em; line-height: 1.5
   width: 64px;
   height: 72px;
   flex-shrink: 0;
-  background-image: url("assets/soft-service-icons.png");
+  background-image: url("assets/soft-service-icons.webp");
   background-repeat: no-repeat;
   background-size: 144px 72px;
 }
@@ -98,22 +98,23 @@ h2 { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; 
 .quiet-button { flex-shrink: 0; min-height: 28px; padding: 4px 6px; border-radius: 7px; background: transparent; font-size: 10px; transition: color 140ms, background-color 140ms; }
 .quiet-button { color: var(--muted); }
 .quiet-button:not(:disabled):hover { background: color-mix(in oklch, var(--accent) 6%, var(--surface)); }
-.inline-unbind { min-height: 24px; padding: 2px 0; font-size: 9px; white-space: nowrap; }
+.inline-unbind { min-height: 24px; padding: 2px 0; font-size: 10px; white-space: nowrap; }
 
 .footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); margin-top: var(--space-lg); }
 .schedule-setting, .schedule-switch { display: flex; align-items: center; gap: var(--space-sm); }
 .schedule-switch { position: relative; cursor: pointer; margin-left: 6px; }
 .schedule-switch input { position: absolute; left: 0; width: 32px; height: 28px; margin: 0; opacity: 0; cursor: pointer; }
-.switch-track { display: block; width: 32px; height: 20px; flex-shrink: 0; padding: 3px; border-radius: 12px; background: oklch(84% .018 270); transition: background-color 160ms; }
+.switch-track { pointer-events: none; display: block; width: 32px; height: 20px; flex-shrink: 0; padding: 3px; border-radius: 12px; background: oklch(61% .018 270); transition: background-color 160ms; }
 .switch-track::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px oklch(35% .02 270 / .12); transition: transform 160ms; }
 .schedule-switch input:checked + .switch-track { background: var(--accent); }
 .schedule-switch input:checked + .switch-track::before { transform: translateX(12px); }
 .schedule-switch input:focus-visible { outline: none; }
 .schedule-switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 3px; }
 .schedule-switch:has(input:disabled) { cursor: not-allowed; }
-.schedule-switch input:disabled, .schedule-switch input:disabled + .switch-track { cursor: not-allowed; opacity: .5; }
+.schedule-switch input:disabled { cursor: not-allowed; }
+.schedule-switch input:disabled + .switch-track { cursor: not-allowed; opacity: .5; }
 .schedule-copy { display: flex; flex-direction: column; width: 72px; font-size: 11px; }
-#scheduleState { color: var(--muted); font-size: 9px; line-height: 1.5; }
+#scheduleState { color: var(--muted); font-size: 10px; line-height: 1.5; }
 input[type="time"] { width: 80px; min-width: 80px; height: 34px; padding: 4px 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--ink); background: var(--surface); font-size: 12px; font-variant-numeric: tabular-nums; }
 input[type="time"]:disabled { opacity: .45; }
 input[type="time"]::-webkit-calendar-picker-indicator { width: 11px; margin: 0; padding: 0; opacity: .55; }

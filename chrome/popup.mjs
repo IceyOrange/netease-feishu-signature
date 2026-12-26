@@ -9,6 +9,8 @@ let checkedAccount;
 let bound = false;
 let bindingId;
 let bindingReady = false;
+let musicId;
+let hasSong = false;
 let busy = false;
 let initializing = true;
 let checking = false;
@@ -88,6 +90,7 @@ function accountStatus(id, name) {
 }
 
 function songStatus(signature, emptyText = '暂无最近播放', coverUrl, songId) {
+  hasSong = Boolean(signature);
   const element = byId('song');
   element.textContent = signature?.replace(/^🎵\s*/, '') ?? emptyText;
   element.title = signature ?? '';
@@ -96,14 +99,24 @@ function songStatus(signature, emptyText = '暂无最近播放', coverUrl, songI
 }
 
 function showPreview({ account, signature, coverUrl, songId }) {
+  musicId = account.id;
   accountStatus('neteaseAccount', account.name);
   songStatus(signature, undefined, coverUrl, songId);
+  updateControls();
 }
 
 async function send(action, fields) {
   const response = await chrome.runtime.sendMessage({ action, ...fields });
   if (!response?.ok) {
     const needsLogin = response?.code === 'NETEASE_LOGIN_REQUIRED';
+    if (action === 'preview' || response?.code?.startsWith('NETEASE_') || response?.code === 'PREVIEW_REQUIRED') {
+      musicId = undefined;
+      byId('neteaseAccount').classList.toggle('connected', false);
+    }
+    if (response?.code === 'FEISHU_ACCOUNT_CHANGED') {
+      bindingReady = false;
+      byId('account').classList.toggle('connected', false);
+    }
     if (response?.code === 'NETEASE_ACCOUNT_CHANGED') {
       accountStatus('neteaseAccount', response.changedAccount?.name);
       songStatus(null, '请核对账号');
@@ -126,12 +139,16 @@ function updateControls() {
     byId(id).setAttribute('aria-disabled', String(blocked));
     byId(id).tabIndex = blocked ? -1 : 0;
   }
-  for (const id of ['auto', 'syncTime', 'sync']) byId(id).disabled = blocked || !bindingReady;
+  // Turning off an existing schedule is a local operation, even while offline.
+  const ready = bindingReady && Boolean(musicId);
+  byId('auto').disabled = blocked || !(ready || (bound && savedSchedule.enabled));
+  byId('syncTime').disabled = blocked || !ready;
+  byId('sync').disabled = blocked || !ready || !hasSong;
   byId('check').disabled = blocked || checking;
   byId('unbind').disabled = blocked || !bound;
   byId('scheduleState').textContent = checking ? '核对账号中…' : !bindingReady
     ? bound ? '请检查飞书账号' : '绑定飞书后开启'
-    : byId('auto').checked ? '已开启' : '已关闭';
+    : !musicId ? '请刷新网易云' : byId('auto').checked ? '已开启' : '已关闭';
 }
 
 function showAccount(account) {
@@ -143,7 +160,7 @@ function showAccount(account) {
   if (!bindingReady) {
     byId('current').textContent = bound
       ? '当前账号与已绑定账号不同；改绑后每日同步会关闭。'
-      : '确认后将同步到此飞书账号。';
+      : '同步会覆盖此账号的签名，能查看签名的人将看到歌名和歌手。';
     byId('bind').textContent = bound ? '改绑为此账号' : '绑定此账号';
   }
   updateControls();
@@ -151,6 +168,7 @@ function showAccount(account) {
 
 async function work(task) {
   if (busy) return;
+  const focused = document.activeElement;
   actionVersion += 1;
   busy = true;
   updateControls();
@@ -162,6 +180,9 @@ async function work(task) {
   } finally {
     busy = false;
     updateControls();
+    if (focused && document.activeElement === document.body && !focused.disabled && !focused.closest('[hidden]')) {
+      focused.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -185,6 +206,7 @@ byId('check').addEventListener('click', () => work(async () => {
   byId('pairing').hidden = true;
   bindingReady = false;
   checkedAccount = undefined;
+  byId('account').classList.toggle('connected', false);
   updateControls();
   try {
     showAccount(await send('check'));
@@ -203,7 +225,7 @@ byId('bind').addEventListener('click', () => work(async () => {
   if (!result.autoSync) byId('auto').checked = savedSchedule.enabled = false;
 }));
 byId('sync').addEventListener('click', () => work(async () => {
-  const result = await send('sync');
+  const result = await send('sync', { musicId });
   if (result.status === 'updated' || result.status === 'unchanged') {
     songStatus(result.signature, undefined, result.coverUrl, result.songId);
   } else if (result.status === 'no-song') {
@@ -226,6 +248,11 @@ byId('confirmUnbind').addEventListener('click', () => work(async () => {
   await send('unbind');
   bound = false;
   bindingId = undefined;
+  musicId = undefined;
+  coverLookups.clear();
+  failedCovers.clear();
+  accountStatus('neteaseAccount');
+  songStatus(null, '请刷新网易云');
   bindingReady = false;
   byId('auto').checked = savedSchedule.enabled = false;
   byId('unbindConfirm').hidden = true;
@@ -243,8 +270,9 @@ async function saveSchedule() {
     time: byId('syncTime').value,
   };
   try {
-    await send('schedule', schedule);
+    await send('schedule', { ...schedule, ...(schedule.enabled ? { musicId } : {}) });
     savedSchedule = schedule;
+    if (!schedule.enabled && !musicId) status('每日同步已关闭。要使用新账号，请先刷新网易云。');
   } catch (error) {
     byId('auto').checked = savedSchedule.enabled;
     byId('syncTime').value = savedSchedule.time;
@@ -273,6 +301,7 @@ async function initialize() {
   bindingReady = false;
   accountStatus('account', state.binding?.accountName);
   accountStatus('neteaseAccount', state.neteaseAccount?.name);
+  for (const id of ['account', 'neteaseAccount']) byId(id).classList.toggle('connected', false);
   byId('auto').checked = Boolean(state.autoSync);
   byId('syncTime').value = state.syncTime ?? defaultSyncTime;
   savedSchedule = { enabled: byId('auto').checked, time: byId('syncTime').value };
@@ -289,10 +318,16 @@ async function initialize() {
   let previewError;
   let previewNeedsLogin = false;
   let checkError;
+  const previousError = state.autoSync && state.lastRun?.status === 'error'
+    ? state.lastRun.unconfirmed ? '飞书未确认上次写入，请先在飞书核对签名。'
+      : state.lastRun.musicFailure ? '上次每日同步未完成，可在扩展选项中查看记录。'
+        : '上次每日同步失败。' + (state.lastRun.message || '请核对飞书账号。')
+    : '';
   const refreshVersion = actionVersion;
   const showRefreshError = () => {
     if (!busy && actionVersion === refreshVersion) {
-      status(checkError || previewError || '', Boolean(checkError || (previewError && !previewNeedsLogin)));
+      status(checkError || previewError || previousError,
+        Boolean(checkError || (previewError ? !previewNeedsLogin : previousError)));
     }
   };
   const preview = send('preview').then(showPreview).catch(error => {
@@ -304,6 +339,7 @@ async function initialize() {
     else byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲；更新失败：${error.message}` : error.message;
   }).finally(() => {
     byId('song').setAttribute('aria-busy', 'false');
+    updateControls();
     showRefreshError();
   });
   const check = send('check').then(showAccount).catch(error => {

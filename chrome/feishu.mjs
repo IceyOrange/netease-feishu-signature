@@ -13,6 +13,22 @@ function accountId(profile) {
   return null;
 }
 
+// HTTP 200 alone says nothing about whether the signature was accepted.
+function verdict(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'unknown';
+  const codes = [];
+  if (Object.hasOwn(body, 'code')) codes.push(body.code);
+  if (body.BaseResp != null) codes.push(body.BaseResp.StatusCode);
+  const denied = [body, body.data].some(value =>
+    value?.success === false || value?.ok === false || value?.error);
+  if (denied || codes.some(code => /^-?\d+$/.test(String(code)) && Number(code) !== 0)) return 'rejected';
+  return codes.length && codes.every(code => code === 0 || code === '0') ? 'accepted' : 'unknown';
+}
+
+function unconfirmed(message) {
+  return Object.assign(new Error(message + '请先在飞书核对签名。'), { code: 'FEISHU_UNCONFIRMED' });
+}
+
 export async function readFeishuAccount() {
   const response = await fetch(accountUrl, {
     headers: { 'x-api-version': '1.0.28', 'x-app-id': '1', 'x-device-info': 'platform=websdk' },
@@ -21,12 +37,13 @@ export async function readFeishuAccount() {
   if (!response?.ok) throw new Error('无法核对飞书账号，请在此 Chrome 中登录飞书网页版。');
 
   const body = await response.json().catch(() => null);
-  const code = body?.code ?? body?.BaseResp?.StatusCode;
   const profile = body?.user ?? body?.data?.user ?? body?.data ?? body;
   const id = accountId(profile);
   const names = [profile?.name, profile?.cn_name, profile?.en_name, profile?.nick_name]
     .filter(value => typeof value === 'string' && value.trim());
-  if (!id || !names.length || (code != null && code !== '0' && code !== 0)) {
+  const result = verdict(body);
+  if (!id || !names.length || result === 'rejected' ||
+      (result === 'unknown' && (body?.code !== undefined || body?.BaseResp !== undefined))) {
     throw new Error('飞书未返回可核对的账号身份。');
   }
 
@@ -42,8 +59,18 @@ async function sessionCookie() {
   return cookie.value;
 }
 
-export async function writeFeishu(signature) {
+// Keep the session in this closure only. Never return it to the popup or save it.
+export async function prepareFeishuWrite() {
   const session = await sessionCookie();
+  const account = await readFeishuAccount();
+  return { account, submit: signature => writeFeishu(signature, session) };
+}
+
+export async function writeFeishu(signature, verifiedSession) {
+  const session = await sessionCookie();
+  if (verifiedSession !== undefined && session !== verifiedSession) {
+    throw new Error('核对期间飞书登录状态发生变化，请刷新后重试。');
+  }
   const rules = chrome.declarativeNetRequest;
   await rules.updateSessionRules({ removeRuleIds: [requestRule] });
   await rules.updateSessionRules({
@@ -67,11 +94,12 @@ export async function writeFeishu(signature) {
       body: JSON.stringify({ description: signature, descriptionType: 0 }),
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
     }).catch(() => null);
-    if (!response) throw new Error('无法连接飞书签名接口。');
+    if (!response) throw unconfirmed('无法连接飞书签名接口，写入结果未知。');
     const body = await response.json().catch(() => null);
-    const code = body?.code ?? body?.BaseResp?.StatusCode;
-    const accepted = response.ok && body && (code == null || code === 0 || code === '0');
-    if (!accepted) {
+    const result = verdict(body);
+    if (response.ok && result === 'unknown') throw unconfirmed('飞书未确认写入。');
+    if (!response.ok || result !== 'accepted') {
+      const code = [body?.code, body?.BaseResp?.StatusCode].find(value => value && value !== '0');
       const codeText = /^-?\d{1,12}$/.test(String(code)) ? '，飞书代码 ' + code : '';
       throw new Error('飞书更新签名失败（HTTP ' + response.status + codeText + '）。');
     }

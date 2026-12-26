@@ -1,0 +1,40 @@
+name: 使用问题
+description: 报告登录、同步、安装或界面问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿提交 Cookie、请求头、账号 ID、真实姓名、听歌记录、扩展存储内容或未经打码的截图。
+        涉及安全漏洞时，请按仓库 SECURITY.md 中的说明私下报告。
+  - type: input
+    id: environment
+    attributes:
+      label: 扩展版本、浏览器版本、操作系统
+      placeholder: 例如 3.1.1 / Chrome 版本号 / macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出现在哪一步
+      options:
+        - 网易云登录或读取歌曲
+        - 飞书登录或账号绑定
+        - 立即同步
+        - 每日同步或重新登录后的补跑
+        - 安装、升级或界面
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤、预期和实际结果
+      description: 如果与定时有关，请说明本地时间、是否刚唤醒电脑或重启浏览器。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏后的检查结果
+      description: 右键扩展图标打开选项，只需填写最近一次同步结果、检查来源与结果类别。
