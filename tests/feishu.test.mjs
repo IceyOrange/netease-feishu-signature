@@ -32,7 +32,7 @@ test('HTTP、飞书与网络失败都保留错误并清理规则', async () => {
   try {
     responseStatus = 403;
     responseBody = { code: 403 };
-    await assert.rejects(writeFeishu('test'), /更新签名失败/);
+    await assert.rejects(writeFeishu('test'), { message: '飞书更新签名失败。请刷新飞书账号，核对签名后再试。' });
     responseStatus = 200;
     responseBody = { code: 99 };
     await assert.rejects(writeFeishu('test'), /更新签名失败/);

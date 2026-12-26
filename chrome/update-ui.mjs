@@ -36,9 +36,11 @@ function render() {
   el('folderSummary').textContent = folder ? '已选择插件文件夹 · ' + folder.name : packaged ? '设置一键更新' : '查找插件文件夹';
   el('chooseFolder').hidden = !packaged;
   el('forget').hidden = !folder && !granted;
+  el('pathGuide').hidden = !packaged;
+  el('chooseFolder').textContent = folder ? '更换文件夹' : '选择插件文件夹';
   if (!packaged) el('folderHint').textContent = '当前安装方式或浏览器不支持一键更新，请使用下方的手动更新。';
-  else if (folder) el('folderHint').textContent = '更新时会核对原目录和文件。Chrome 可能要求重新授权文件夹或允许访问 GitHub 下载站点。';
-  else el('folderHint').textContent = '首次使用，请授权读写当初加载插件时选中的文件夹。插件会在本机记住它，授权过期时需再次确认。';
+  else if (folder) el('folderHint').textContent = '已验证并记住加载位置。若授权过期，Chrome 会再次请求确认。';
+  else el('folderHint').textContent = '选择 Chrome 正在使用的插件文件夹，里面应能直接看到 manifest.json。允许读写后会自动保存。';
   if (available && !folder) el('directory').open = true;
   if (available && !packaged) el('manual').open = true;
   for (const control of panel.querySelectorAll('button, input')) control.disabled = busy;
@@ -48,6 +50,7 @@ async function run(task) {
   if (busy) return;
   busy = true;
   feedback('');
+  el('folderFeedback').textContent = '';
   render();
   try {
     await task();
@@ -167,14 +170,52 @@ el('autoCheck').addEventListener('change', event => {
   const enabled = event.target.checked;
   run(() => state('autoCheck', { enabled }));
 });
-el('chooseFolder').addEventListener('click', () => run(async () => {
-  const chosen = await window.showDirectoryPicker({ ...access, id: 'extension-update' });
-  await exclusive(() => verifyFolder(chosen, packaged));
-  await remember(chosen);
+async function chooseFolder() {
+  const message = el('folderFeedback');
+  let chosen;
+  try {
+    // A new picker ID avoids reopening the previous, possibly blocked location.
+    chosen = await window.showDirectoryPicker({ ...access, id: 'signature-folder', startIn: 'documents' });
+  } catch (error) {
+    // Chromium uses AbortError both for cancellation and sensitive paths.
+    // It does not tell the extension which directory the user attempted.
+    const cancelled = error.name === 'AbortError';
+    message.classList.toggle('error', !cancelled);
+    message.textContent = cancelled ? '未更改目录。如果 Chrome 提示含有系统文件，请按下方步骤操作。'
+      : '未获得文件夹访问权限。请检查 Chrome 的授权提示，或按下方步骤更换加载位置。';
+    el('restricted').open = true;
+    return;
+  }
+  try {
+    message.classList.toggle('error', false);
+    message.textContent = '正在核对加载位置和文件…';
+    await exclusive(() => verifyFolder(chosen, packaged));
+    await remember(chosen);
+  } catch (error) {
+    message.classList.toggle('error', true);
+    message.textContent = error.name === 'Error' ? error.message :
+      '无法确认或保存这个文件夹。请核对加载来源和读写权限，之前的设置未更改。';
+    if (['NotAllowedError', 'SecurityError'].includes(error.name)) el('restricted').open = true;
+    return;
+  }
   folder = chosen;
+  message.textContent = '';
+  el('restricted').open = false;
   el('directory').open = false;
   feedback('已确认并记住原目录。' + (info.available ? '现在可以点击更新。' : '有新版时可直接点击更新。'));
-}));
+}
+el('chooseFolder').addEventListener('click', () => run(chooseFolder));
+for (const link of document.querySelectorAll('.migrationLink')) {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    el('directory').open = true;
+    el('restricted').open = true;
+    el('restricted').querySelector('summary').focus();
+    el('restricted').scrollIntoView({ block: 'nearest' });
+  });
+}
+el('manageExtensions').addEventListener('click', () => run(() =>
+  chrome.tabs.create({ url: 'chrome://extensions/' })));
 el('locate').addEventListener('click', () => run(() =>
   chrome.tabs.create({ url: 'chrome://extensions/?id=' + chrome.runtime.id })));
 el('forget').addEventListener('click', () => run(async () => {
@@ -182,12 +223,22 @@ el('forget').addEventListener('click', () => run(async () => {
   folder = null;
   await chrome.permissions.remove(permissions);
   granted = await chrome.permissions.contains(permissions);
-  feedback('已忘记目录和下载权限。');
+  feedback('已清除保存的目录和下载权限。');
 }));
 el('install').addEventListener('click', () => run(install));
 el('reloadExtension').addEventListener('click', () => run(() => reload()));
 
+function showPathGuide(os) {
+  el('macPath').hidden = os !== 'mac';
+  el('winPath').hidden = os !== 'win';
+  el('otherPath').hidden = os === 'mac' || os === 'win';
+  el('example').hidden = os !== 'mac' && os !== 'win';
+  el('pathExample').textContent = os === 'win' ? '%USERPROFILE%\\Documents\\netease-feishu-signature' :
+    '~/Documents/netease-feishu-signature';
+}
+
 async function init() {
+  showPathGuide((await chrome.runtime.getPlatformInfo().catch(() => ({}))).os);
   if (window.showDirectoryPicker && navigator.locks && (await chrome.management.getSelf()).installType === 'development') {
     packaged = await localIndex().catch(() => null);
     folder = await remember().catch(() => null);

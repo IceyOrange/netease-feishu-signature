@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { defaultTemplate, formatSignature } from './signature.mjs';
+import { readFormat, setupEditor } from './format-editor.mjs';
+import { normalizeDates } from './preferences.mjs';
 
 const byId = id => document.getElementById(id);
 const form = byId('preferences');
 const times = byId('times');
 const template = byId('template');
+const setFormat = setupEditor(template, { title: byId('insertSong'), artist: byId('insertArtist') });
 const permission = { permissions: ['notifications'] };
 const notify = byId('notify');
-const sources = { check: '后台检查', cookie: '登录变化', manual: '立即同步', daily: '每日同步', preview: '弹窗刷新' };
+const sources = { check: '后台检查', cookie: '登录状态变化', manual: '立即同步', daily: '每日同步', preview: '打开插件或刷新' };
 const reasons = {
-  ok: '读取成功', login: '需重新登录', changed: '账号已切换',
-  restricted: '暂时受限 (-460)', unverified: '验证未通过 (301)', unavailable: '暂时无法读取',
+  ok: '读取成功', login: '请重新登录网易云', changed: '已切换账号，请核对',
+  restricted: '网易云暂时限制访问，请稍后再试', unverified: '请刷新账号后重试', unavailable: '暂时无法读取',
 };
 let state;
 let dirty = false;
@@ -23,7 +26,7 @@ let resumeTimer;
 
 async function send(action, fields = {}) {
   const response = await chrome.runtime.sendMessage({ action, ...fields });
-  if (!response?.ok) throw new Error(response?.message || '无法连接扩展后台，请重新加载。');
+  if (!response?.ok) throw new Error(response?.message || '暂时无法读取设置，请关闭设置页后重新打开。');
   return response.result;
 }
 
@@ -35,6 +38,7 @@ function feedback(message, error = false) {
 function controls() {
   byId('preferences').dataset.editing = String(dirty || busy);
   byId('fields').disabled = busy || !state;
+  template.inert = byId('fields').disabled;
   byId('save').disabled = busy || !state || stale || !dirty;
   byId('reload').hidden = !stale && Boolean(state);
   byId('reload').disabled = busy;
@@ -57,12 +61,13 @@ function scheduleSummary() {
   });
   byId('state').textContent = !state.autoSync ? '未开启' : paused ? '已暂停' : '已开启';
   byId('state').dataset.state = !state.autoSync ? 'off' : paused ? 'paused' : 'on';
+  byId('pauseControls').hidden = !state.autoSync;
   byId('pauseDays').hidden = paused;
   byId('pause').textContent = paused ? '立即恢复' : '暂停同步';
   byId('pauseHint').hidden = !state.autoSync;
   const next = state.nextAt ? '下次同步预计在 ' + displayTime(state.nextAt) : '暂无待执行的同步';
   byId('nextAt').textContent = !state.autoSync
-    ? '请在弹窗中绑定飞书账号并开启每日同步。'
+    ? '点 Chrome 工具栏里的插件图标，核对网易云和飞书账号后开启「每日同步」。'
     : paused ? '将于 ' + displayTime(state.pausedUntil) + ' 恢复。' + next : next;
   clearTimeout(resumeTimer);
   if (paused) resumeTimer = setTimeout(() => refresh(), Math.max(0, state.pausedUntil - Date.now()) + 500);
@@ -108,47 +113,77 @@ byId('addTime').addEventListener('click', () => {
   edited();
 });
 
+const presets = {
+  withNote: defaultTemplate, songFirst: '{title} · {artist}', artistFirst: '{artist} — {title}', titleOnly: '{title}',
+};
+
 function preview() {
+  const value = readFormat(template);
+  for (const id of Object.keys(presets)) {
+    byId(id).setAttribute('aria-pressed', String(value.trim() === presets[id]));
+  }
   const sample = { title: '海风来信', artist: '橘子树' };
   const output = byId('preview');
   try {
-    output.textContent = formatSignature(sample, template.value);
-    template.setCustomValidity('');
+    output.textContent = formatSignature(sample, value);
+    template.setAttribute('aria-invalid', 'false');
     output.classList.toggle('error', false);
+    return true;
   } catch (error) {
     output.textContent = error.message;
-    template.setCustomValidity(error.message);
+    template.setAttribute('aria-invalid', 'true');
     output.classList.toggle('error', true);
+    return false;
   }
 }
 
-for (const [id, value] of Object.entries({
-  resetTemplate: defaultTemplate, songFirst: '{title} · {artist}', artistFirst: '{artist} — {title}', titleOnly: '{title}',
-})) {
+for (const [id, value] of Object.entries({ ...presets, resetTemplate: defaultTemplate })) {
   byId(id).addEventListener('click', () => {
-    template.value = value;
+    setFormat(value);
     preview();
     edited();
   });
 }
 template.addEventListener('input', preview);
-form.addEventListener('input', edited);
+form.addEventListener('input', event => {
+  if (event.target.type !== 'date') edited();
+});
+const dateValues = id => byId(id).value.split(/[\s,，、]+/).filter(Boolean);
+for (const name of ['skipDates', 'workDates']) {
+  const field = byId(name);
+  const picker = byId(name + 'Picker');
+  byId(name + 'Add').addEventListener('click', () => picker.showPicker());
+  picker.addEventListener('change', () => {
+    const date = picker.value;
+    picker.value = '';
+    if (!date || dateValues(name).includes(date)) return;
+    field.value = [...dateValues(name), date].join('，');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  field.addEventListener('input', () => {
+    for (const id of ['skipDates', 'workDates']) byId(id).setCustomValidity('');
+  });
+  field.addEventListener('invalid', () => { byId('exceptions').open = true; });
+}
 
 function readForm() {
-  const dates = id => byId(id).value.split(/[\s,，、]+/).filter(Boolean);
   return {
     times: timeValues(), weekdaysOnly: byId('weekdaysOnly').checked,
-    skipDates: dates('skipDates'), workDates: dates('workDates'),
-    maxAgeHours: Number(byId('maxAgeHours').value), template: template.value,
+    skipDates: dateValues('skipDates'), workDates: dateValues('workDates'),
+    maxAgeHours: Number(byId('maxAgeHours').value), template: readFormat(template),
   };
 }
 
 function fillForm(preferences) {
   renderTimes(preferences.times);
   byId('weekdaysOnly').checked = preferences.weekdaysOnly;
-  for (const id of ['skipDates', 'workDates']) byId(id).value = preferences[id].join('，');
+  for (const id of ['skipDates', 'workDates']) {
+    byId(id).value = preferences[id].join('，');
+    byId(id).setCustomValidity('');
+  }
   byId('maxAgeHours').value = String(preferences.maxAgeHours);
-  template.value = preferences.template;
+  setFormat(preferences.template);
+  byId('customFormat').open = !Object.values(presets).includes(preferences.template);
   preview();
   stale = dirty = false;
 }
@@ -230,6 +265,28 @@ form.addEventListener('submit', event => {
   event.preventDefault();
   if (!dirty) return;
   const preferences = readForm();
+  if (!preview()) {
+    byId('customFormat').open = true;
+    feedback(byId('preview').textContent, true);
+    template.focus();
+    return;
+  }
+  for (const name of ['skipDates', 'workDates']) {
+    try {
+      normalizeDates(preferences[name]);
+      if (name === 'workDates' && preferences.workDates.some(day => preferences.skipDates.includes(day))) {
+        throw new Error('同一天不能既是休假日又是补班日。');
+      }
+    } catch (error) {
+      byId('exceptions').open = true;
+      const field = byId(name);
+      field.setCustomValidity(error.message);
+      feedback(error.message, true);
+      field.focus();
+      field.reportValidity();
+      return;
+    }
+  }
   const duplicate = preferences.times.findIndex((time, index, list) => list.indexOf(time) !== index);
   if (duplicate >= 0) {
     feedback('同步时间不能重复，请修改或移除重复的时间。', true);
@@ -268,9 +325,9 @@ async function showLog() {
   const { musicLog = [], lastSync } = await chrome.storage.local.get(['musicLog', 'lastSync']);
   const outcomes = {
     pending: '正在提交到飞书…', cancelled: '本次同步已取消',
-    updated: '飞书已接受请求', unchanged: '签名未变化，跳过写入', 'no-song': '暂无歌曲，跳过写入',
-    expired: '歌曲已过期，跳过写入', 'unknown-time': '播放时间未知，跳过写入',
-    feishu: '飞书账号核对或写入失败', unconfirmed: '飞书未确认写入，请先核对签名', preview: '请刷新网易云账号',
+    updated: '已提交给飞书', unchanged: '和上次相同，未重复同步', 'no-song': '暂无歌曲，保留原签名',
+    expired: '上次听歌距今太久，保留原签名', 'unknown-time': '播放时间未知，保留原签名',
+    feishu: '同步失败，请核对飞书账号', unconfirmed: '暂时无法确认结果，请先到飞书核对签名', preview: '请刷新网易云账号',
   };
   const reason = lastSync?.status === 'pending' ? 'pending' : lastSync?.reason ?? lastSync?.status;
   byId('lastSync').textContent = lastSync

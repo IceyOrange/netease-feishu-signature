@@ -120,7 +120,7 @@ test('拒绝版本回退、身份变化、额外权限和新增清单字段', as
     { action: { ...next.action, default_popup: 'options.html' } }, { content_scripts: [] },
     { description: {} },
   ]) {
-    await assert.rejects(verify(fixture({ manifest: { ...next, ...change } })), /清单|版本/);
+    await assert.rejects(verify(fixture({ manifest: { ...next, ...change } })), /配置|版本/);
   }
 });
 

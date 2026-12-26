@@ -4,16 +4,15 @@ export const defaultTemplate = '🎵 {title} · {artist}';
 const placeholder = /\{(title|artist)\}/g;
 
 export function normalizeTemplate(value) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('请填写签名格式。');
+  if (typeof value !== 'string' || !value.trim()) throw new Error('请选择一种签名样式，或点「插入歌名」「插入歌手」。');
   if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value)) {
-    throw new Error('签名格式不能包含换行或控制字符。');
+    throw new Error('签名只能写一行，请删除换行或不可见的特殊字符。');
   }
   const template = value.trim();
-  if (Array.from(template).length > 80) throw new Error('签名格式最多 80 个字符。');
+  if (Array.from(template).length > 80) throw new Error('签名太长，请删减文字或标签（最多 80 个字符）。');
   const literal = template.replace(placeholder, '');
-  if (literal === template || /[{}]/.test(literal)) {
-    throw new Error('请使用 {title} 或 {artist}，不支持其他占位符。');
-  }
+  if (/[{}]/.test(literal)) throw new Error('签名里不能用大括号。请点「插入歌名」或「插入歌手」。');
+  if (literal === template) throw new Error('请点「插入歌名」或「插入歌手」，让签名随歌曲更新。');
   return template;
 }
 

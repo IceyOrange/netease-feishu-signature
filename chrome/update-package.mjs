@@ -132,7 +132,7 @@ function checkManifest(bytes, version, installed) {
   try {
     manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new Error('无法读取安装包的扩展清单。');
+    throw new Error('无法读取安装包内的插件信息，已停止更新。');
   }
   check(manifest?.manifest_version === 3 && manifest.version === version &&
     typeof manifest.key === 'string' && manifest.key && typeof manifest.name === 'string' && manifest.name,
@@ -140,7 +140,7 @@ function checkManifest(bytes, version, installed) {
   const { version: current, description: oldDescription, ...before } = installed;
   const { version: next, description, ...after } = manifest;
   check((description === undefined || typeof description === 'string') && equal(before, after),
-    '新版扩展清单或权限有变化，请查看发布说明并手动更新。');
+    '新版的插件配置或权限有变化，请查看更新内容并手动更新。');
 }
 
 export async function verifyPackage(bytes, release, installedManifest) {
@@ -153,7 +153,7 @@ export async function verifyPackage(bytes, release, installedManifest) {
   const archive = new Uint8Array(bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', archive));
   check(Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('') === digest,
-    '安装包与 GitHub 发布的 SHA-256 不一致。');
+    '安装包校验失败，下载的文件与 GitHub 发布的版本不一致。已停止更新，请稍后重试。');
   const files = new Map();
   for (const [name, { data, method, crc, size }] of directory(archive)) {
     const contents = method === 0 ? data.slice() : await inflate(data, size);

@@ -21,7 +21,7 @@ const sourcePath = file => join(root, notices.includes(file) ? '' : 'chrome', fi
 const files = [
   'manifest.json', 'background.mjs', 'cover.mjs', 'feishu.mjs', 'netease.mjs',
   'preferences.mjs', 'schedule.mjs', 'session.mjs', 'settings.mjs', 'signature.mjs',
-  'updates.mjs', 'update-package.mjs', 'update-ui.mjs', 'install.mjs',
+  'format-editor.mjs', 'updates.mjs', 'update-package.mjs', 'update-ui.mjs', 'install.mjs',
   'popup.css', 'popup.html', 'popup.mjs', 'options.css', 'options.html', 'options.mjs',
   'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/icon-128.png',
   'assets/soft-service-icons.webp', ...notices,

@@ -52,12 +52,12 @@ test('已识别账号但没有昵称时，补取相同账号的资料', async ()
   await assert.rejects(readNeteaseAccount(), /账号不匹配/);
 });
 
-test('成功但未登录的响应提供网页登录指引，异常结构保留格式错误', async () => {
+test('确认为未登录时提供网页登录指引，账号信息不完整时仅提示刷新', async () => {
   accountResponses = Array.from({ length: 2 }, () => ({ code: 200, account: null, profile: null }));
   await assert.rejects(readNeteaseAccount(), /当前 Chrome.*昵称.*桌面客户端或手机 App/);
   for (const id of [0, -1, {}, 'invalid', '0']) {
     accountResponses = Array.from({ length: 2 }, () => ({ code: 200, account: { id }, profile: { nickname: '昵称' } }));
-    await assert.rejects(readNeteaseAccount(), /缺少有效账号 ID/);
+    await assert.rejects(readNeteaseAccount(), /无法确认网易云账号.*刷新/);
   }
 });
 
@@ -69,7 +69,7 @@ test('仅两次明确否定身份才判为未登录，混合异常不清除登�
   accountResponses = [{ code: 301 }, { code: 200, account: null, profile: null }];
   await assert.rejects(readNeteaseAccount(), { code: 'NETEASE_LOGIN_REQUIRED' });
   accountResponses = [{ code: 200 }, { code: 301 }];
-  await assert.rejects(readNeteaseAccount(), /缺少有效账号/);
+  await assert.rejects(readNeteaseAccount(), /无法确认网易云账号.*刷新/);
   accountResponses = [{ code: 301 }, { code: -460 }];
   await assert.rejects(readNeteaseAccount(), { code: 'NETEASE_RESTRICTED' });
 });
@@ -148,33 +148,33 @@ test('最近播放没有封面时保留歌曲 ID，详情补取只匹配该歌�
   assert.equal(await readSongCover('not-a-song-id'), null);
 });
 
-test('封面详情失败保留 HTTP 或响应格式信息', async () => {
+test('封面详情失败时给出刷新提示，不显示技术错误码', async () => {
   detail = new Response('', { status: 503 });
-  await assert.rejects(readSongCover('123'), /HTTP 503/);
+  await assert.rejects(readSongCover('123'), { message: '暂时无法读取专辑封面，请稍后刷新网易云。' });
   detail = Response.json({ code: 200, songs: {} });
-  await assert.rejects(readSongCover('123'), /返回格式异常/);
+  await assert.rejects(readSongCover('123'), /专辑封面.*刷新/);
 });
 
 test('异常返回格式不能被误判为没有歌曲', async () => {
   recent = Response.json({ code: 200, data: {} });
-  await assert.rejects(readRecentSong(), /返回格式异常/);
+  await assert.rejects(readRecentSong(), /无法读取网易云最近播放/);
 });
 
-test('接口失败保留操作名称和错误代码，并清除临时规则', async () => {
+test('接口失败保留操作名称，隐藏原始消息和错误代码，并清除临时规则', async () => {
   recent = Response.json({ code: 400, message: '请求参数错误' });
   const before = cleanupCount;
-  await assert.rejects(readRecentSong(), /最近播放读取失败.*400.*请求参数错误/);
+  await assert.rejects(readRecentSong(), { message: '暂时无法读取网易云最近播放，请稍后刷新网易云。' });
   assert.equal(cleanupCount - before, 4);
 });
 
 test('不可解析的返回不会误报为未登录', async () => {
   recent = new Response('<html>服务暂不可用</html>');
-  await assert.rejects(readRecentSong(), /无法识别的数据/);
+  await assert.rejects(readRecentSong(), /无法读取网易云最近播放/);
 });
 
 test('最近播放 301 时重新核验账号，账号仍有效不提示重登', async () => {
   recent = Response.json({ code: 301 });
-  await assert.rejects(readRecentSong(), { code: 'NETEASE_UNVERIFIED' });
+  await assert.rejects(readRecentSong(), { code: 'NETEASE_UNVERIFIED', message: /无法确认网易云的登录状态.*刷新/ });
   recent = Response.json({ code: 301 });
   accountResponses = [{ code: 200, account: { id: 1 }, profile: { nickname: '示例' } }, { code: 301 }, { code: 301 }];
   await assert.rejects(readRecentSong(), { code: 'NETEASE_LOGIN_REQUIRED' });
@@ -182,9 +182,9 @@ test('最近播放 301 时重新核验账号，账号仍有效不提示重登', 
 
 test('HTTP 和网络失败都保留最近播放上下文', async () => {
   recent = new Response('', { status: 503 });
-  await assert.rejects(readRecentSong(), /最近播放读取失败.*HTTP 503/);
+  await assert.rejects(readRecentSong(), { message: '暂时无法读取网易云最近播放，请稍后刷新网易云。' });
   recent = new TypeError('Failed to fetch');
-  await assert.rejects(readRecentSong(), /最近播放读取失败.*网络请求失败/);
+  await assert.rejects(readRecentSong(), /最近播放.*检查网络.*刷新/);
 });
 
 test('按实际请求路径匹配 Cookie，保留 Chrome 优先返回的同名值，备用接口重新读取', async t => {
@@ -220,5 +220,5 @@ test('账号与播放请求之间切换会话时停止读取', async t => {
   t.after(() => { chrome.cookies.getAll = original; });
   let invocation = 0;
   chrome.cookies.getAll = async () => [{ name: 'MUSIC_U', value: String(++invocation) }];
-  await assert.rejects(readRecentSong(), /会话已变化/);
+  await assert.rejects(readRecentSong(), /登录状态已变化/);
 });

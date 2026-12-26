@@ -17,7 +17,7 @@
           <h1>飞书听歌签名</h1>
       <span class="help-info" tabindex="0" aria-label="功能介绍" aria-describedby="introTip">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 4.5v.5"/></svg>
-        <span id="introTip" class="intro-tip" role="tooltip">将你在网易云音乐最近一次播放的曲目同步到飞书个性签名</span>
+        <span id="introTip" class="intro-tip" role="tooltip">将网易云最近播放的一首歌设为飞书个性签名。同步会覆盖原签名。</span>
       </span>
         </div>
       </div>
@@ -55,7 +55,7 @@
               <button id="unbind" class="quiet-button inline-unbind" type="button" aria-expanded="false" aria-controls="unbindConfirm" disabled>解除绑定</button>
             </div>
             <div class="account-row">
-              <a id="feishuLogin" class="account-link" href="https://www.feishu.cn/messenger/" target="_blank" rel="noopener noreferrer" title="登录或切换飞书账号"><span id="account" class="account-status">待登录</span></a>
+              <a id="feishuLogin" class="account-link" href="https://www.feishu.cn/messenger/" target="_blank" rel="noopener noreferrer" title="登录或切换飞书账号"><span id="account" class="account-status">点击登录</span></a>
               <button id="check" class="icon-button" type="button" title="刷新飞书账号" aria-label="刷新飞书账号"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M16 8a6.2 6.2 0 1 0 .1 4M16 3.5V8h-4.5"/></svg></button>
             </div>
           </div>
@@ -83,7 +83,7 @@
         </label>
         <input id="syncTime" type="time" value="09:30" aria-label="每日同步时间，使用电脑本地时间" title="电脑本地时间" disabled>
       </div>
-      <button id="settings" class="settings-button" type="button" title="同步时间、暂停、歌曲过滤与签名格式" aria-label="打开同步设置">设置</button>
+      <button id="settings" class="settings-button" type="button" title="调整同步时间、设置飞书签名和检查更新" aria-label="打开插件设置">设置</button>
       <button id="sync" class="primary" type="button" disabled>立即同步</button>
     </footer>
     <a id="updateLink" href="options.html#updates" target="_blank" rel="noopener" hidden></a>

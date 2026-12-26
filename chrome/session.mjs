@@ -19,10 +19,10 @@ const sixHours = 6 * 60 * 60_000;
 const halfHour = 30 * 60_000;
 const labels = {
   login: ['!', '#C52F3B', '请重新登录网易云音乐'],
-  changed: ['!', '#C52F3B', '网易云账号已切换，自动同步已暂停'],
-  temporary: ['…', '#B36200', '网易云暂时无法读取'],
+  changed: ['!', '#C52F3B', '网易云账号已切换，请登录原账号以恢复同步'],
+  temporary: ['…', '#B36200', '暂时无法读取网易云，请稍后刷新'],
   sync: ['!', '#C52F3B', '上次每日同步未完成，点击查看原因'],
-  uncertain: ['!', '#C52F3B', '飞书未确认写入，请先在飞书核对签名'],
+  uncertain: ['!', '#C52F3B', '无法确认同步结果，请先在飞书核对签名'],
   update: ['↑', '#2563EB', '有新版本，点击查看更新'],
   ok: ['', '', '网易云听歌同步飞书签名'],
 };
@@ -48,7 +48,7 @@ async function display(health, enabled) {
     await chrome.notifications.create(notificationId, {
       type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
       title: '网易云音乐需要重新登录',
-      message: '点击打开网易云网页版。登录原账号后，扩展会自动检查并补跑当天错过的同步。',
+      message: '点击打开网易云网页版。登录原账号后，插件会自动检查，尝试补上今天错过的同步。',
     });
     await store.set({ musicHealth: { ...health, notified: true } });
   }
@@ -189,7 +189,7 @@ export async function observeMusic(source, read, previewId) {
     if (account && account.id !== expected) error = accountChanged(account);
   }
   if (!enabled && error?.code === 'NETEASE_ACCOUNT_CHANGED') {
-    error.message = '网易云账号已切换，未写入飞书。请刷新并核对账号后重试。';
+    error.message = '网易云账号已切换，未写入飞书。请刷新网易云并核对账号后再同步。';
   }
   const reason = error ? failureType(error) : 'ok';
   const state = ['ok', 'login', 'changed'].includes(reason) ? reason : 'temporary';
