@@ -11,6 +11,7 @@ const panel = el('updates');
 let info;
 let folder;
 let packaged;
+let changingFolder = false;
 let granted = false;
 let busy = false;
 let writing = false;
@@ -33,15 +34,20 @@ function render() {
   el('available').hidden = !available;
   el('install').hidden = !packaged || !folder;
   el('install').textContent = '更新到 v' + latest;
-  el('folderSummary').textContent = folder ? '已选择插件文件夹 · ' + folder.name : packaged ? '设置一键更新' : '查找插件文件夹';
+  const configured = Boolean(packaged && folder);
+  el('folderSummary').textContent = !packaged ? '当前版本需手动更新' :
+    configured ? '一键更新已设置' : '设置一键更新';
+  el('folderHint').hidden = Boolean(packaged && !folder);
+  el('folderHint').textContent = !packaged ? '当前安装方式或浏览器不支持一键更新，请按下方「手动更新」操作。' :
+    configured ? '插件文件夹 · ' + folder.name : '';
+  el('setupSteps').hidden = !packaged || (configured && !changingFolder);
   el('chooseFolder').hidden = !packaged;
+  el('folderActions').hidden = !folder && !granted;
+  el('changeFolder').hidden = !configured;
+  el('changeFolder').textContent = changingFolder ? '收起步骤' : '更换文件夹';
+  el('changeFolder').setAttribute('aria-expanded', String(changingFolder));
   el('forget').hidden = !folder && !granted;
-  el('pathGuide').hidden = !packaged;
-  el('chooseFolder').textContent = folder ? '更换文件夹' : '选择插件文件夹';
-  if (!packaged) el('folderHint').textContent = '当前安装方式或浏览器不支持一键更新，请使用下方的手动更新。';
-  else if (folder) el('folderHint').textContent = '已验证并记住加载位置。若授权过期，Chrome 会再次请求确认。';
-  else el('folderHint').textContent = '选择 Chrome 正在使用的插件文件夹，里面应能直接看到 manifest.json。允许读写后会自动保存。';
-  if (available && !folder) el('directory').open = true;
+  if (available && packaged && !folder) el('directory').open = true;
   if (available && !packaged) el('manual').open = true;
   for (const control of panel.querySelectorAll('button, input')) control.disabled = busy;
 }
@@ -144,6 +150,7 @@ async function install() {
   const selected = await remember();
   if (!selected || !await folder.isSameEntry(selected)) {
     folder = selected;
+    changingFolder = false;
     throw new Error('目录选择已在其他页面更改，请重新确认。');
   }
   if (await folder.queryPermission(access) !== 'granted' &&
@@ -181,8 +188,8 @@ async function chooseFolder() {
     // It does not tell the extension which directory the user attempted.
     const cancelled = error.name === 'AbortError';
     message.classList.toggle('error', !cancelled);
-    message.textContent = cancelled ? '未更改目录。如果 Chrome 提示含有系统文件，请按下方步骤操作。'
-      : '未获得文件夹访问权限。请检查 Chrome 的授权提示，或按下方步骤更换加载位置。';
+    message.textContent = cancelled ? '未更改目录。如果提示含有系统文件，请看下方。'
+      : '未获得文件夹权限。请重新选择并允许读写。';
     el('restricted').open = true;
     return;
   }
@@ -199,11 +206,17 @@ async function chooseFolder() {
     return;
   }
   folder = chosen;
+  changingFolder = false;
   message.textContent = '';
   el('restricted').open = false;
   el('directory').open = false;
-  feedback('已确认并记住原目录。' + (info.available ? '现在可以点击更新。' : '有新版时可直接点击更新。'));
+  feedback(info.available ? '设置完成，可以点击更新了。' : '已保存。下次有新版时可直接更新。');
 }
+el('changeFolder').addEventListener('click', () => {
+  changingFolder = !changingFolder;
+  el('folderFeedback').textContent = '';
+  render();
+});
 el('chooseFolder').addEventListener('click', () => run(chooseFolder));
 for (const link of document.querySelectorAll('.migrationLink')) {
   link.addEventListener('click', event => {
@@ -216,11 +229,14 @@ for (const link of document.querySelectorAll('.migrationLink')) {
 }
 el('manageExtensions').addEventListener('click', () => run(() =>
   chrome.tabs.create({ url: 'chrome://extensions/' })));
-el('locate').addEventListener('click', () => run(() =>
-  chrome.tabs.create({ url: 'chrome://extensions/?id=' + chrome.runtime.id })));
+for (const id of ['locate', 'manualLocate']) {
+  el(id).addEventListener('click', () => run(() =>
+    chrome.tabs.create({ url: 'chrome://extensions/?id=' + chrome.runtime.id })));
+}
 el('forget').addEventListener('click', () => run(async () => {
   await remember(null);
   folder = null;
+  changingFolder = false;
   await chrome.permissions.remove(permissions);
   granted = await chrome.permissions.contains(permissions);
   feedback('已清除保存的目录和下载权限。');

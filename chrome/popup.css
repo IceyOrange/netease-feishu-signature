@@ -52,6 +52,7 @@ h1 { font-size: 17px; font-weight: 650; letter-spacing: -.02em; line-height: 1.5
 .help-info > svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
 .help-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .intro-tip { position: absolute; z-index: 2; top: 100%; left: 0; width: 220px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--ink); background: var(--surface); box-shadow: 0 4px 14px oklch(30% .025 270 / .1); font-size: 11px; line-height: 1.7; text-align: left; visibility: hidden; }
+.more-services { display: block; color: var(--muted); margin-top: 4px; }
 .help-info:hover .intro-tip, .help-info:focus .intro-tip { visibility: visible; }
 .recent-copy { min-width: 0; }
 .cover-frame { position: relative; display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; overflow: hidden; border-radius: 11px; background: color-mix(in oklch, var(--accent) 5%, var(--surface)); box-shadow: 0 2px 5px oklch(30% .025 270 / .07); }

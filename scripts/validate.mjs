@@ -75,6 +75,7 @@ for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
 for (const id of [
   'times', 'addTime', 'weekdaysOnly', 'skipDates', 'workDates', 'maxAgeHours',
   'template', 'customFormat', 'insertArtist', 'insertSong', 'withNote', 'preview', 'save', 'pauseDays', 'pause', 'nextAt',
+  'platforms', 'setupSteps', 'folderActions', 'folderHint', 'folderSummary', 'changeFolder', 'manualLocate',
   'pathGuide', 'restricted', 'folderFeedback', 'manageExtensions', 'pathExample',
   'updates', 'autoCheck', 'checkUpdates', 'install', 'chooseFolder', 'locate', 'forget', 'reloadExtension',
   'notify', 'feedback', 'lastSync', 'rows', 'empty', 'clear',
