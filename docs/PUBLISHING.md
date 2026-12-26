@@ -43,4 +43,8 @@ cd dist
 shasum -a 256 -c *.zip.sha256
 ```
 
-将扩展 ZIP 和校验文件附到 Release，保留对应源码下载。说明中包含更新摘要、安装与升级步骤和真实平台验证范围。工作流不会自动合并、创建标签或发布 Release。
+将 `netease-feishu-signature.zip` 和 `netease-feishu-signature.zip.sha256` 附到 Release，保留对应源码下载。**保持这两个文件名不变**，版本号写在 Git 标签和发布标题中。README 的「下载最新版」依赖 [GitHub 最新版附件直链](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。
+
+将正式版标记为 Latest 后，从 [README 下载地址](https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip) 下载并核对校验值和根目录的 `manifest.json` 版本。
+
+说明中包含更新摘要、安装与升级步骤和真实平台验证范围。工作流不会自动合并、创建标签或发布 Release。

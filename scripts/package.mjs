@@ -9,9 +9,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const { name, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const { name } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const dist = join(root, 'dist');
-const filename = name + '-' + version + '.zip';
+// GitHub's /releases/latest/download/ link requires the same asset name on every release.
+const filename = name + '.zip';
 const notices = ['LICENSE', 'NOTICE', 'TRADEMARKS.md', 'PRIVACY.md'];
 // Explicit inputs prevent local files, editor backups or the source artwork
 // from accidentally becoming part of a public release.
