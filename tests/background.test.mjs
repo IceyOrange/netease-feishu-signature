@@ -283,7 +283,7 @@ test('刷新失败保留缓存并释放请求，下次可以重新读取', { tim
     return originalFetch(url, options);
   };
   try {
-    await assert.rejects(send('preview'), /网络请求失败/);
+    await assert.rejects(send('preview'), /检查网络.*刷新网易云/);
     assert.deepEqual(local.data.songSnapshot, cached);
   } finally {
     globalThis.fetch = originalFetch;
@@ -900,7 +900,7 @@ test('确认掉线只发一次通知，登录后同一账号自动补跑，重�
   assert.equal(local.data.musicSourceId, '163');
   assert.equal(local.data.lastRun.waitingForLogin, true);
   assert.equal(badge, '!');
-  await assert.rejects(send('preview'), /未返回已登录账号/);
+  await assert.rejects(send('preview'), /登录网易云网页版/);
   assert.equal(notices, 1);
   await onCookie({ ...cookieEvent, cause: 'overwrite', removed: true });
   await onCookie({ ...cookieEvent, cookie: { name: 'MUSIC_U', domain: 'other.example' } });
@@ -1425,7 +1425,7 @@ test('延迟的封面返回后不能恢复已登出账号的歌曲记录', async
   const cover = send('cover', { songId: '123' });
   await request.started;
   state.account = null;
-  await assert.rejects(send('preview'), /未返回已登录账号/);
+  await assert.rejects(send('preview'), /登录网易云网页版/);
   request.resume();
   await cover;
   assert.equal(local.data.artwork, undefined);

@@ -17,17 +17,17 @@
     <section aria-labelledby="scheduleHeading">
       <div class="heading">
         <h2 id="scheduleHeading">每日同步 <span id="state"></span></h2>
-        <div class="group">
-          <select id="pauseDays" aria-label="暂停时长" disabled>
+        <div id="pauseControls" class="group" hidden>
+          <span class="select"><select id="pauseDays" aria-label="暂停时长" disabled>
             <option value="1">1 天</option>
             <option value="3">3 天</option>
             <option value="7">7 天</option>
-          </select>
+          </select></span>
           <button id="pause" type="button" disabled>暂停同步</button>
         </div>
       </div>
       <p id="nextAt" role="status">正在读取同步计划…</p>
-      <p id="pauseHint" hidden>暂停只影响自动同步，点击后立即生效。到期后从下一个时段继续。</p>
+      <p id="pauseHint" hidden>暂停和恢复立即生效。暂停期间仍可点「立即同步」。</p>
       <p id="pauseFeedback" class="error" role="alert"></p>
     </section>
 
@@ -36,61 +36,84 @@
         <section aria-labelledby="timesHeading">
           <div class="heading">
             <h2 id="timesHeading">同步时间</h2>
-            <button id="addTime" type="button">＋ 添加时间</button>
+            <button id="addTime" type="button"><span aria-hidden="true">＋</span>添加时间</button>
           </div>
-          <p>按电脑本地时间执行，每天最多 6 次。第一个时间与弹窗联动。</p>
+          <p>按电脑时间，每天最多同步 6 次。插件弹窗只显示第一个时间，其他时间也会生效。</p>
           <div id="times"></div>
           <div class="rule">
             <label class="check"><input type="checkbox" id="weekdaysOnly">仅工作日同步（周一至周五）</label>
             <details id="exceptions">
-              <summary>节假日与调休</summary>
-              <p id="datesHint">不自动识别法定节假日。每行填一个日期，也可用逗号分隔，每组最多 100 个。跳过日期对每天同步也生效，补班日期允许周末同步。</p>
+              <summary>手动设置休假和补班</summary>
+              <p id="datesHint">插件不会自动识别节假日。休假日不自动同步，补班日即使是周末也会同步。从日历添加，或直接输入多个日期，用换行或逗号隔开。</p>
               <div class="date-fields">
-                <label>跳过日期<textarea id="skipDates" rows="2" placeholder="YYYY-MM-DD" aria-describedby="datesHint"></textarea></label>
-                <label>补班日期<textarea id="workDates" rows="2" placeholder="YYYY-MM-DD" aria-describedby="datesHint"></textarea></label>
+                <div>
+                  <div class="heading date-heading">
+                    <label for="skipDates">休假日期</label>
+                    <button type="button" id="skipDatesAdd" aria-label="从日历添加休假日期">从日历添加</button>
+                    <input type="date" id="skipDatesPicker" tabindex="-1" aria-label="休假日历">
+                  </div>
+                  <textarea id="skipDates" rows="2" placeholder="例如 2027-01-01" aria-describedby="datesHint"></textarea>
+                </div>
+                <div>
+                  <div class="heading date-heading">
+                    <label for="workDates">补班日期</label>
+                    <button type="button" id="workDatesAdd" aria-label="从日历添加补班日期">从日历添加</button>
+                    <input type="date" id="workDatesPicker" tabindex="-1" aria-label="补班日历">
+                  </div>
+                  <textarea id="workDates" rows="2" placeholder="例如 2027-01-09" aria-describedby="datesHint"></textarea>
+                </div>
               </div>
             </details>
           </div>
           <div class="rule">
             <div class="heading">
-              <label for="maxAgeHours">过期歌曲过滤</label>
-              <select id="maxAgeHours" aria-describedby="ageHint">
-                <option value="0">不过滤</option>
-                <option value="24">仅最近 24 小时</option>
-                <option value="72">仅最近 3 天</option>
-                <option value="168">仅最近 7 天</option>
-              </select>
+              <label for="maxAgeHours">只同步最近听过的歌</label>
+              <span class="select"><select id="maxAgeHours" aria-describedby="ageHint">
+                <option value="0">不限时间</option>
+                <option value="24">24 小时内</option>
+                <option value="72">3 天内</option>
+                <option value="168">7 天内</option>
+              </select></span>
             </div>
-            <p id="ageHint">开启过滤后，播放时间过早或未知时会跳过自动同步。仍可手动同步。</p>
+            <p id="ageHint">如果上次听歌已超过所选时间，或查不到播放时间，就保留原签名。「立即同步」不受影响。</p>
           </div>
         </section>
 
         <section aria-labelledby="signatureHeading">
           <div class="heading">
-            <h2 id="signatureHeading"><label for="template">签名格式</label></h2>
-            <button id="resetTemplate" type="button">恢复默认格式</button>
+            <h2 id="signatureHeading">飞书签名</h2>
+            <button id="resetTemplate" type="button">恢复默认</button>
           </div>
-          <p id="templateHint">用 <code>{title}</code> 表示歌名，<code>{artist}</code> 表示歌手。至少保留一项，模板不超过 80 个字符。</p>
-          <input id="template" type="text" required autocomplete="off" spellcheck="false" aria-describedby="templateHint preview">
-          <div class="group presets">
-            <button type="button" id="songFirst">歌名 · 歌手</button>
-            <button type="button" id="artistFirst">歌手 — 歌名</button>
-            <button type="button" id="titleOnly">仅歌名</button>
+          <p>下面用橘子树的《海风来信》举例。同步时会自动换成你最近听的歌。</p>
+          <div class="group presets" role="group" aria-label="选择签名样式">
+            <button type="button" id="withNote">🎵 带音符</button>
+            <button type="button" id="songFirst">歌名在前</button>
+            <button type="button" id="artistFirst">歌手在前</button>
+            <button type="button" id="titleOnly">只显示歌名</button>
           </div>
-          <div class="preview">示例预览 <output id="preview" for="template"></output></div>
+          <div class="preview">签名示例 <output id="preview" aria-live="polite"></output></div>
+          <details id="customFormat">
+            <summary>自定义签名</summary>
+            <p id="templateHint">可以直接打字、加表情。点一下要插入的位置，再点「插入歌名」或「插入歌手」。至少保留一个蓝色标签。</p>
+            <div id="template" inert role="textbox" aria-multiline="false" aria-label="自定义签名" contenteditable="true" spellcheck="false" aria-describedby="templateHint preview"></div>
+            <div class="group insertButtons">
+              <button type="button" id="insertSong">插入歌名</button>
+              <button type="button" id="insertArtist">插入歌手</button>
+            </div>
+          </details>
         </section>
       </fieldset>
       <div class="actions">
         <span id="saveFeedback" role="status"></span>
         <button id="reload" type="button" hidden>重新读取</button>
-        <button id="save" type="submit" disabled>保存设置</button>
+        <button class="primary" id="save" type="submit" disabled>保存同步设置</button>
       </div>
     </form>
 
     <section aria-labelledby="notifyHeading">
-      <h2 id="notifyHeading">登录提醒</h2>
+      <h2 id="notifyHeading">登录提醒 <span class="immediate">更改后立即生效</span></h2>
       <label class="check"><input type="checkbox" id="notify" disabled>网易云需要重新登录时，发送系统通知</label>
-      <p>开启每日同步后生效。每次掉线只提醒一次，点击通知可打开网易云网页版。</p>
+      <p>开启每日同步后，每次掉线只提醒一次。点通知可重新登录网易云。</p>
       <p>工具栏图标上的红色 ! 表示需要核对账号或上次每日同步未完成，橙色 … 表示暂时无法读取。</p>
       <p class="error" id="feedback" role="status"></p>
     </section>
@@ -100,26 +123,43 @@
         <button type="button" id="checkUpdates" disabled>检查更新</button>
       </div>
       <p id="updateStatus" role="status">正在读取版本…</p>
-      <label class="check"><input type="checkbox" id="autoCheck" disabled>每天自动检查 GitHub 正式版，有更新时提醒我</label>
-      <p>检查时不发送账号或听歌记录。点击更新后，插件会申请 GitHub 下载权限，校验安装包、替换文件并重新加载。</p>
+      <label class="check"><input type="checkbox" id="autoCheck" disabled>每天检查新版本，有更新时提醒我</label>
+      <p>开关立即生效。检查时不会向 GitHub 发送账号或听歌记录。只有点击更新才会下载安装包。</p>
       <div id="available" class="group" hidden>
-        <button id="install" type="button" hidden></button>
+        <button class="primary" id="install" type="button" hidden></button>
         <a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest" target="_blank" rel="noopener noreferrer">查看更新内容 ↗</a>
       </div>
       <details id="directory">
         <summary id="folderSummary">设置一键更新</summary>
-        <p id="folderHint">首次使用，请授权读写当初加载插件时选中的文件夹。插件会在本机记住它，授权过期时需再次确认。</p>
+        <p id="folderHint"></p>
+        <p>点「定位原目录」，在扩展详情的「加载来源」查看路径。如果路径里有 <code>UnpackedExtensions</code>，请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
+        <div id="pathGuide" hidden>
+          <p id="macPath" hidden>在选择窗口按 <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>G</kbd>（Command + Shift + G），粘贴实际文件夹路径，按回车，再点「打开」。</p>
+          <p id="winPath" hidden>在选择窗口按 <kbd>Alt</kbd> + <kbd>D</kbd>，在地址栏粘贴实际文件夹路径，按回车，再点「选择文件夹」。</p>
+          <p id="otherPath" hidden>在文件夹选择窗口输入实际路径，确认后允许读写。</p>
+          <p id="example">路径示例 <code id="pathExample"></code></p>
+        </div>
         <div class="group">
-          <button type="button" id="chooseFolder" hidden>选择插件文件夹</button>
-          <button type="button" id="locate">定位原目录 ↗</button>
+          <button type="button" id="locate">定位原目录 <span aria-hidden="true">↗</span></button>
+          <button type="button" id="chooseFolder" aria-describedby="folderHint pathGuide" hidden>选择插件文件夹</button>
           <button type="button" id="forget" hidden>忘记目录和下载权限</button>
         </div>
-        <p>找不到文件夹？点击「定位原目录」，再点扩展详情底部「加载来源」旁的路径。请选择包含 <code>manifest.json</code> 的插件文件夹，别选 Chrome 程序目录。</p>
+        <p id="folderFeedback" role="status"></p>
+        <details id="restricted">
+          <summary>Chrome 提示「文件夹含有系统文件」？</summary>
+          <p>只选解压后的插件文件夹。如果它在 Chrome 的内部目录里，请按照下面的步骤迁移。无需卸载，也不用修改浏览器文件。</p>
+          <ol>
+            <li><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP</a>，解压到文稿或文档下的专用子文件夹。不要直接拖入 Chrome。</li>
+            <li>在同一 Chrome 个人资料中打开扩展管理，开启「开发者模式」，点「加载已解压的扩展程序」，选择新文件夹。</li>
+            <li>确认「加载来源」指向新文件夹，原来的账号和同步时间都还在。重新打开插件设置，选择同一个新文件夹并允许读写。</li>
+          </ol>
+          <button type="button" id="manageExtensions">打开扩展管理 <span aria-hidden="true">↗</span></button>
+        </details>
       </details>
       <p id="updateFeedback" role="status"></p>
       <details id="manual">
         <summary>手动更新</summary>
-        <p><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP ↗</a>，解压后用里面的文件覆盖原目录中的同名文件。保留原路径，无需卸载。</p>
+        <p><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP ↗</a>，解压后用里面的文件覆盖原目录中的同名文件。无需卸载。若 Chrome 提示含有系统文件，请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
         <button id="reloadExtension" type="button">已覆盖文件，重新加载插件</button>
       </details>
     </section>
@@ -128,12 +168,12 @@
       <p id="lastSync" role="status">暂无同步记录</p>
       <div class="heading rule">
         <h2 id="logHeading">网易云检查记录</h2>
-        <button id="clear" type="button" disabled>清空记录</button>
+        <button id="clear" type="button" disabled>清空检查记录</button>
       </div>
-      <p>仅在本机保留最近 20 次检查的时间、来源和结果。</p>
+      <p>本机只保留最近 20 条。清空检查记录不会删除上次同步结果。</p>
       <p id="empty">暂无检查记录</p>
       <table hidden aria-labelledby="logHeading">
-        <thead><tr><th>本地时间</th><th>来源</th><th>结果</th></tr></thead>
+        <thead><tr><th>本地时间</th><th>检查原因</th><th>结果</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </section>

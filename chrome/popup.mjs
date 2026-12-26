@@ -66,8 +66,8 @@ function lookupCover(force = false) {
     const url = normalizeCoverUrl(result?.coverUrl);
     if (url && !failedCovers.has(url)) applyCover(url);
     else byId('coverFrame').title = '暂未获得专辑封面';
-  }).catch(error => {
-    if (revision === coverRevision) byId('coverFrame').title = '封面暂时无法加载：' + error.message;
+  }).catch(() => {
+    if (revision === coverRevision) byId('coverFrame').title = '封面暂时无法加载，不影响签名同步。';
   });
 }
 
@@ -88,7 +88,7 @@ function status(message = '', isError = false) {
 function accountStatus(id, name) {
   const element = byId(id);
   const connected = typeof name === 'string' && name.trim();
-  element.textContent = connected ? name.trim() : id === 'neteaseAccount' ? '点击登录' : '待登录';
+  element.textContent = connected ? name.trim() : '点击登录';
   element.classList.toggle('connected', Boolean(connected));
   element.title = connected ? name.trim() : '';
 }
@@ -103,7 +103,7 @@ function songStatus(signature, emptyText = '暂无最近播放', coverUrl, songI
 }
 
 function showPreview({ account, signature, coverUrl, songId, age }) {
-  ageHint = age === 'expired' ? '歌曲超出设置的时限，自动同步会跳过。仍可手动同步。'
+  ageHint = age === 'expired' ? '这首歌的播放时间超出了设置的范围，自动同步会跳过。仍可手动同步。'
     : age === 'unknown-time' ? '播放时间未知，自动同步会跳过。仍可手动同步。' : '';
   musicId = account.id;
   accountStatus('neteaseAccount', account.name);
@@ -131,8 +131,8 @@ async function send(action, fields) {
       songStatus(null, '登录后读取');
     }
     throw Object.assign(new Error(needsLogin
-      ? '请点击网易云账号处的“点击登录”，在网页版完成登录。'
-      : response?.message || '扩展后台暂时无法连接。'), { code: response?.code });
+      ? '请点网易云下方的「点击登录」，在网页版登录后刷新账号。'
+      : response?.message || '插件暂时无法连接，请关闭弹窗后重新打开。'), { code: response?.code });
   }
   return response.result;
 }
@@ -141,6 +141,11 @@ function showPlan(state) {
   revision = state.revision ?? revision;
   preferences = state.preferences ?? preferences;
   pausedUntil = state.pausedUntil ?? 0;
+  const timeHint = preferences?.times?.length > 1
+    ? '这里只显示第一个同步时间。其他时间请在「设置」中修改。'
+    : '每日同步时间，使用电脑本地时间';
+  byId('syncTime').title = timeHint;
+  byId('syncTime').setAttribute('aria-label', timeHint);
   byId('scheduleState').title = state.nextAt
     ? '下次同步 ' + new Date(state.nextAt).toLocaleString('zh-CN', { hour12: false }) : '';
 }
@@ -181,8 +186,8 @@ function showAccount(account) {
   byId('check').title = '刷新飞书账号';
   if (!bindingReady) {
     byId('current').textContent = bound
-      ? '当前账号与已绑定账号不同。改绑后每日同步会关闭。'
-      : '同步会覆盖此账号的签名，能查看签名的人会看到你设置的内容。';
+      ? '当前飞书账号与已绑定账号不同。可切回原账号，也可改绑。改绑会关闭每日同步。'
+      : '同步会覆盖此账号的原签名。能看到签名的人也能看到你分享的歌曲。';
     byId('bind').textContent = bound ? '改绑为此账号' : '绑定此账号';
   }
   updateControls();
@@ -214,7 +219,7 @@ for (const id of ['neteaseLogin', 'feishuLogin']) {
     if (busy || initializing) return;
     work(async () => {
       await send(id);
-      status(id === 'neteaseLogin' && savedSchedule.enabled ? '完成登录后会自动检查。' : '请完成登录后点击刷新。');
+      status(id === 'neteaseLogin' && savedSchedule.enabled ? '登录原账号后，插件会自动检查。' : '登录后，请点账号旁的刷新按钮。');
     });
   });
 }
@@ -352,9 +357,9 @@ async function initialize() {
   let checkError;
   let previousError = '';
   if (state.lastSync?.reason === 'unconfirmed' || (state.lastRun?.unconfirmed && state.lastSync?.status !== 'pending')) {
-    previousError = '飞书未确认上次写入，请先在飞书核对签名。';
+    previousError = '无法确认上次同步是否成功。请先在飞书核对签名，避免重复同步。';
   } else if (state.autoSync && state.lastRun?.status === 'error' && state.lastSync?.status !== 'pending') {
-    previousError = state.lastRun.musicFailure ? '上次每日同步未完成，可在扩展选项中查看记录。'
+    previousError = state.lastRun.musicFailure ? '上次每日同步未完成。请在「设置」中查看网易云检查记录。'
       : '上次每日同步失败。' + (state.lastRun.message || '请核对飞书账号。');
   }
   const refreshVersion = actionVersion;
@@ -368,9 +373,9 @@ async function initialize() {
     previewError = error.message;
     previewNeedsLogin = error.code === 'NETEASE_LOGIN_REQUIRED';
     if (previewNeedsLogin || error.code === 'NETEASE_ACCOUNT_CHANGED') return;
-    if (!state.neteaseAccount) byId('neteaseAccount').textContent = '暂无法核验';
+    if (!state.neteaseAccount) byId('neteaseAccount').textContent = '暂无法确认';
     if (!cached) songStatus(null, '暂无法读取');
-    else byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲；更新失败：${error.message}` : error.message;
+    else byId('song').title = cached.signature ? `${cached.signature}\n这是上次读取的歌曲，本次更新失败。${error.message}` : error.message;
   }).finally(() => {
     byId('song').setAttribute('aria-busy', 'false');
     updateControls();

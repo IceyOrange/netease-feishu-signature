@@ -109,7 +109,7 @@ async function readSongSnapshot(source = 'preview', previewId) {
 
 function requireAccount(profile, binding) {
   if (profile.id !== binding.accountId) {
-    throw Object.assign(new Error('当前飞书账号与已绑定账号不同。'), { code: 'FEISHU_ACCOUNT_CHANGED' });
+    throw Object.assign(new Error('当前飞书账号与已绑定账号不同。请切回原账号，或刷新飞书后改绑。'), { code: 'FEISHU_ACCOUNT_CHANGED' });
   }
 }
 
@@ -118,7 +118,7 @@ async function bind(account, replace = false) {
   if (existing && !replace) throw new Error('扩展已绑定一个飞书账号，请先核对后再改绑。');
   const profile = await readFeishuAccount();
   if (profile.id !== account?.id || profile.name !== account?.name) {
-    throw new Error('飞书账号已变化，请重新检查后再绑定。');
+    throw new Error('飞书账号已变化，请刷新飞书并核对昵称后再绑定。');
   }
   const sameAccount = existing?.accountId === profile.id;
   if (existing && !sameAccount) {
@@ -262,7 +262,7 @@ async function performAction(action, message = {}) {
           // If persisting a successful response fails, retain the pre-write
           // marker instead of scheduling a second submission.
           if (result.status === 'updated') {
-            throw Object.assign(new Error('飞书已接受请求，本机记录保存失败。请核对签名。'),
+            throw Object.assign(new Error('飞书已接受更新，但未能保存本机记录。请先在飞书核对签名。'),
               { code: 'FEISHU_UNCONFIRMED' });
           }
           throw error;
@@ -298,7 +298,7 @@ async function performAction(action, message = {}) {
         const failedSlot = lastRun?.status === 'error' && (lastRun.slotAt ?? lastRun.at) >= message.slot;
         const waitingForLogin = ['NETEASE_LOGIN_REQUIRED', 'NETEASE_ACCOUNT_CHANGED'].includes(error.code);
         const messageText = error.code === 'FEISHU_ACCOUNT_CHANGED'
-          ? '当前飞书账号与已绑定账号不同。' : '请核对飞书账号和签名。';
+          ? '当前飞书账号与已绑定账号不同。请切回原账号，或刷新飞书后改绑。' : '请刷新飞书账号并核对签名。';
         await store.set({ lastSync, lastRun: {
           status: 'error', at: now, slotAt: message.slot, waitingForLogin, unconfirmed,
           ...(error.musicFailure ? { musicFailure: error.musicFailure } : { message: messageText }),

@@ -75,20 +75,15 @@ async function musicCookies(path) {
   };
 }
 
-function apiError(label, result) {
-  const code = result?.code ?? '未知';
-  const detail = [result?.message, result?.msg]
-    .find(value => typeof value === 'string' && value.trim())?.trim().slice(0, 80);
-  return new Error(
-    label + '失败（网易云代码 ' + code + (detail ? '：' + detail : '') + '）。',
-  );
+function readError(label) {
+  return new Error('暂时无法读取' + label + '，请稍后刷新网易云。');
 }
 
 async function request(path, data, label, context) {
   const { header, csrf, session } = await musicCookies(path);
   // Keep the credential in memory only for the duration of one read.
   if (context && 'session' in context && context.session !== session) {
-    throw new Error('网易云会话已变化，请刷新后重试。');
+    throw new Error('网易云登录状态已变化，请刷新网易云并核对账号。');
   }
   const body = await encrypted({ ...data, csrf_token: csrf });
   const rules = chrome.declarativeNetRequest;
@@ -120,19 +115,19 @@ async function request(path, data, label, context) {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000),
       });
     } catch (error) {
-      const reason = error?.name === 'TimeoutError' ? '请求超时' : '网络请求失败';
-      throw new Error(label + '失败（' + reason + '）。');
+      const reason = error?.name === 'TimeoutError' ? '超时' : '失败';
+      throw new Error('读取' + label + reason + '，请检查网络后刷新网易云。');
     }
-    if (!response.ok) throw new Error(label + '失败（HTTP ' + response.status + '）。');
+    if (!response.ok) throw readError(label);
     const result = await response.json().catch(() => null);
-    if (!result) throw new Error(label + '失败（网易云返回了无法识别的数据）。');
+    if (!result) throw readError(label);
     if (Number(result.code) === -460) {
-      throw Object.assign(new Error(label + '暂时受限（-460），请稍后再试。'), { code: 'NETEASE_RESTRICTED' });
+      throw Object.assign(new Error('读取' + label + '暂时受限，请稍后再试。'), { code: 'NETEASE_RESTRICTED' });
     }
     if (Number(result.code) === 301) {
-      throw Object.assign(new Error(label + '暂时无法验证网页登录态（301），请稍后重试。'), { code: 'NETEASE_UNVERIFIED' });
+      throw Object.assign(new Error('暂时无法确认网易云的登录状态，请稍后刷新网易云。'), { code: 'NETEASE_UNVERIFIED' });
     }
-    if (Number(result.code) !== 200) throw apiError(label, result);
+    if (Number(result.code) !== 200) throw readError(label);
     if (context) context.session = session;
     return result;
   } finally {
@@ -146,7 +141,7 @@ export async function readNeteaseAccount(context = {}) {
     let result;
     try {
       // A fallback reads fresh cookies, even when the first response was 301.
-      result = await request(path, {}, '网易云账号读取', context);
+      result = await request(path, {}, '网易云账号', context);
     } catch (error) {
       if (error.code !== 'NETEASE_UNVERIFIED') throw error;
       negative++;
@@ -163,32 +158,32 @@ export async function readNeteaseAccount(context = {}) {
       continue;
     }
     if (body.profile?.userId != null && String(body.profile.userId) !== String(id)) {
-      throw new Error('网易云返回的账号不匹配，请刷新后重试。');
+      throw new Error('网易云账号信息不一致，请刷新网易云并核对昵称。');
     }
     let name = body.profile?.nickname;
     // Some account responses identify the session but omit the public profile.
     // Fetch that profile by the verified ID instead of treating it as logged out.
     if (typeof name !== 'string' || !name.trim()) {
-      const detail = await request('/weapi/v1/user/detail/' + id, {}, '网易云昵称读取', context);
+      const detail = await request('/weapi/v1/user/detail/' + id, {}, '网易云昵称', context);
       const profile = detail.profile ?? detail.data?.profile;
       if (String(profile?.userId) !== String(id)) {
-        throw new Error('网易云昵称返回的账号不匹配，请刷新后重试。');
+        throw new Error('网易云昵称与账号不匹配，请刷新网易云并核对昵称。');
       }
       name = profile?.nickname;
     }
     if (typeof name !== 'string' || !name.trim()) {
-      throw new Error('网易云已返回账号，但昵称缺失，请稍后刷新重试。');
+      throw readError('网易云昵称');
     }
     return { id: String(id), name: name.trim() };
   }
   if (negative === 2) {
-    throw loginRequired('网易云未返回已登录账号，请在当前 Chrome 打开 music.163.com，确认页面显示你的昵称后刷新扩展；仅登录桌面客户端或手机 App 不会同步网页登录态。');
+    throw loginRequired('请在当前 Chrome 中登录网易云网页版，看到昵称后刷新网易云。只登录桌面客户端或手机 App 无法同步。');
   }
-  throw new Error('网易云账号读取失败（返回数据缺少有效账号 ID），请稍后刷新重试。');
+  throw new Error('暂时无法确认网易云账号，请稍后刷新网易云。');
 }
 
 export function accountChanged(account) {
-  return Object.assign(new Error('网易云账号已切换。请登录原账号。如需换号，请关闭每日同步，刷新网易云并核对后再开启。'),
+  return Object.assign(new Error('网易云账号已切换。请登录原账号，或先关闭每日同步，刷新并核对新账号后再开启。'),
     { code: 'NETEASE_ACCOUNT_CHANGED', changedAccount: account });
 }
 
@@ -219,14 +214,14 @@ export async function readRecentSong(expectedId) {
   if (expectedId && expectedId !== account.id) throw accountChanged(account);
   let result;
   try {
-    result = await request('/weapi/play-record/song/list', { limit: 10 }, '网易云最近播放读取', context);
+    result = await request('/weapi/play-record/song/list', { limit: 10 }, '网易云最近播放', context);
   } catch (error) {
     // History alone cannot decide whether the user needs to log in again.
     if (error.code === 'NETEASE_UNVERIFIED') await readNeteaseAccount();
     throw error;
   }
   const records = result.data?.list;
-  if (!Array.isArray(records)) throw new Error('网易云最近播放返回格式异常，请稍后重试。');
+  if (!Array.isArray(records)) throw readError('网易云最近播放');
   if (!records.length) return { account, song: null };
   const { record: latest, playedAt } = latestPlayback(records);
   const song = latest?.data ?? latest?.song ?? latest?.resource;
@@ -235,7 +230,7 @@ export async function readRecentSong(expectedId) {
   const artist = Array.isArray(artists)
     ? artists.map(item => typeof item?.name === 'string' ? item.name.trim() : '').filter(Boolean).join(' / ')
     : '';
-  if (!title || !artist) throw new Error('网易云最近播放记录缺少歌名或歌手。');
+  if (!title || !artist) throw new Error('缺少歌名或歌手，请在网易云播放另一首歌后刷新。');
   const coverUrl = [song.al?.picUrl, song.album?.picUrl, song.album?.blurPicUrl]
     .map(normalizeCoverUrl).find(Boolean);
   const id = normalizeSongId(song.id ?? song.songId ?? latest.resourceId);
@@ -253,9 +248,9 @@ export async function readSongCover(value) {
   const response = await fetch(musicOrigin + '/api/song/detail/?' + query, {
     credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error('专辑封面信息读取失败（HTTP ' + response.status + '）。');
+  if (!response.ok) throw readError('专辑封面');
   const body = await response.json().catch(() => null);
-  if (!body || !Array.isArray(body.songs)) throw new Error('专辑封面信息返回格式异常。');
+  if (!body || !Array.isArray(body.songs)) throw readError('专辑封面');
   const song = body.songs.find(item => String(item.id) === id);
   return [song?.al?.picUrl, song?.album?.picUrl, song?.album?.blurPicUrl]
     .map(normalizeCoverUrl).find(Boolean) ?? null;

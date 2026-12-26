@@ -34,7 +34,7 @@ export async function readFeishuAccount() {
     headers: { 'x-api-version': '1.0.28', 'x-app-id': '1', 'x-device-info': 'platform=websdk' },
     credentials: 'include', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5500),
   }).catch(() => null);
-  if (!response?.ok) throw new Error('无法核对飞书账号，请在此 Chrome 中登录飞书网页版。');
+  if (!response?.ok) throw new Error('无法核对飞书账号，请检查网络和飞书网页版的登录状态，再刷新飞书。');
 
   const body = await response.json().catch(() => null);
   const profile = body?.user ?? body?.data?.user ?? body?.data ?? body;
@@ -44,7 +44,7 @@ export async function readFeishuAccount() {
   const result = verdict(body);
   if (!id || !names.length || result === 'rejected' ||
       (result === 'unknown' && (body?.code !== undefined || body?.BaseResp !== undefined))) {
-    throw new Error('飞书未返回可核对的账号身份。');
+    throw new Error('无法确认飞书账号，请在当前 Chrome 中登录飞书网页版后刷新飞书。');
   }
 
   const name = names[0].trim().replace(/[\r\n\t]+/g, ' ').slice(0, 80);
@@ -54,7 +54,7 @@ export async function readFeishuAccount() {
 async function sessionCookie() {
   const cookie = await chrome.cookies.get({ url: detailsUrl, name: 'session' });
   if (!cookie?.value || !/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/.test(cookie.value)) {
-    throw new Error('当前 Chrome 中没有可用的飞书登录 Cookie。');
+    throw new Error('请在当前 Chrome 中重新登录飞书网页版，再刷新飞书账号。');
   }
   return cookie.value;
 }
@@ -69,7 +69,7 @@ export async function prepareFeishuWrite() {
 export async function writeFeishu(signature, verifiedSession, beforeSend) {
   const session = await sessionCookie();
   if (verifiedSession !== undefined && session !== verifiedSession) {
-    throw new Error('核对期间飞书登录状态发生变化，请刷新后重试。');
+    throw new Error('飞书登录状态发生变化，请刷新飞书并核对账号后再同步。');
   }
   const rules = chrome.declarativeNetRequest;
   await rules.updateSessionRules({ removeRuleIds: [requestRule] });
@@ -95,14 +95,12 @@ export async function writeFeishu(signature, verifiedSession, beforeSend) {
       body: JSON.stringify({ description: signature, descriptionType: 0 }),
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
     }).catch(() => null);
-    if (!response) throw unconfirmed('无法连接飞书签名接口，写入结果未知。');
+    if (!response) throw unconfirmed('无法连接飞书，暂时无法确认同步结果。');
     const body = await response.json().catch(() => null);
     const result = verdict(body);
-    if (response.ok && result === 'unknown') throw unconfirmed('飞书未确认写入。');
+    if (response.ok && result === 'unknown') throw unconfirmed('无法确认飞书签名是否已更新。');
     if (!response.ok || result !== 'accepted') {
-      const code = [body?.code, body?.BaseResp?.StatusCode].find(value => value && value !== '0');
-      const codeText = /^-?\d{1,12}$/.test(String(code)) ? '，飞书代码 ' + code : '';
-      throw new Error('飞书更新签名失败（HTTP ' + response.status + codeText + '）。');
+      throw new Error('飞书更新签名失败。请刷新飞书账号，核对签名后再试。');
     }
     return { status: 'submitted' };
   } finally {

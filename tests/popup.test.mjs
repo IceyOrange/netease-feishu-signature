@@ -185,7 +185,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const restricted = await loadPopup({ responses: {
       preview: { ok: false, code: 'NETEASE_RESTRICTED', message: '暂时受限' },
     } });
-    assert.equal(restricted.get('neteaseAccount').textContent, '暂无法核验');
+    assert.equal(restricted.get('neteaseAccount').textContent, '暂无法确认');
     assert.equal(restricted.get('song').textContent, '暂无法读取');
     const changed = await loadPopup({
       state: { songSnapshot: { signature: '🎵 旧歌曲 · 歌手' } },
@@ -419,6 +419,9 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const state = { autoSync: true, revision: 3, preferences: { times: ['09:30', '18:00'], weekdaysOnly: true } };
     const working = await loadPopup({ state });
     assert.equal(working.get('scheduleState').textContent, '工作日 2 次');
+    assert.match(working.get('syncTime').title, /第一个.*设置/);
+    assert.equal(working.get('syncTime').attributes.get('aria-label'), working.get('syncTime').title);
+    assert.match((await loadPopup()).get('syncTime').title, /电脑本地时间/);
     const paused = await loadPopup({ state: { ...state, pausedUntil: Date.now() + 60000 },
       responses: { preview: { ok: true, result: {
         age: 'expired', signature: '🎧 歌手 · 歌曲', account: { id: '163', name: '示例' },

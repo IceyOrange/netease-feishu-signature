@@ -3,12 +3,12 @@
 import { defaultSyncTime, normalizeSyncTime } from './schedule.mjs';
 import { defaultTemplate, normalizeTemplate } from './signature.mjs';
 
-function dates(values) {
+export function normalizeDates(values) {
   if (!Array.isArray(values) || values.length > 100) throw new Error('每组最多填写 100 个日期。');
   for (const value of values) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
         !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
-      throw new Error('请填写有效的日期，格式为 YYYY-MM-DD。');
+      throw new Error('请填写有效的日期，例如 2027-01-01。');
     }
   }
   return [...new Set(values)].sort();
@@ -22,11 +22,11 @@ export function normalizePreferences(value) {
   const normalized = times.map(normalizeSyncTime);
   if (new Set(normalized).size !== times.length) throw new Error('同步时间不能重复。');
   if (typeof weekdaysOnly !== 'boolean' || ![0, 24, 72, 168].includes(maxAgeHours)) {
-    throw new Error('请检查工作日和歌曲时效设置。');
+    throw new Error('请重新选择工作日和歌曲的时间范围。');
   }
-  const skipDates = dates(value.skipDates);
-  const workDates = dates(value.workDates);
-  if (skipDates.some(date => workDates.includes(date))) throw new Error('跳过日期和补班日期不能重叠。');
+  const skipDates = normalizeDates(value.skipDates);
+  const workDates = normalizeDates(value.workDates);
+  if (skipDates.some(date => workDates.includes(date))) throw new Error('同一天不能既是休假日又是补班日。');
   return { times: normalized, weekdaysOnly, skipDates, workDates, maxAgeHours, template: normalizeTemplate(template) };
 }
 

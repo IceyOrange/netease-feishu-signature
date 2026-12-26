@@ -42,9 +42,9 @@ test('只替换模板中的占位符，歌曲文本中的花括号和美元符�
 test('拒绝空白、未知或嵌套占位符、换行、控制字符和无效 Unicode', () => {
   for (const template of [null, undefined, {}, '', '   ', '🎵', '{song}', '{artist}{year}', '{{title}}',
     '}{title}', '{artist}\n', '\t{title}', '{title}\u0000', '{title}\u2028', '{artist}\u202E', '\uD800{artist}']) {
-    assert.throws(() => normalizeTemplate(template), /格式|占位符/);
+    assert.throws(() => normalizeTemplate(template), /签名|插入歌名/);
   }
-  assert.throws(() => formatSignature({ title: '歌曲', artist: '歌手' }, '{title} {album}'), /占位符/);
+  assert.throws(() => formatSignature({ title: '歌曲', artist: '歌手' }, '{title} {album}'), /大括号/);
 });
 
 test('过期只按经过的小时数判断，刚好到达上限时仍可同步', () => {
