@@ -3,10 +3,10 @@
 import { readFeishuAccount, prepareFeishuWrite } from './feishu.mjs';
 import { readNeteaseAccount, readRecentSong, readSongCover } from './netease.mjs';
 import { normalizeSongId } from './cover.mjs';
-import { formatSignature } from './signature.mjs';
-import {
-  defaultSyncTime, scheduledTimeToday, nextSyncTime, normalizeSyncTime,
-} from './schedule.mjs';
+import { formatSignature, ageStatus } from './signature.mjs';
+import { syncPlan } from './schedule.mjs';
+import { preferencesOf } from './preferences.mjs';
+import { changeSettings, requirePreview, requireRevision, settingsKeys, settingsView } from './settings.mjs';
 import {
   healthAlarm, cookieAlarm, checkDueAt, scheduleHealth, stopHealth, restoreBadge,
   openLogin, continueLoginChecks, cookieChanged, scheduleRecovery, listenForNotifications, observeMusic,
@@ -14,8 +14,8 @@ import {
 
 const alarmName = 'daily-signature-sync';
 const legacyAlarmNames = ['daily-hong-kong-sync', 'daily-10-hong-kong'];
-const retryDelayMs = 30 * 60 * 1000;
-const maxRetryAttempts = 3;
+const optionActions = new Set(['preferences', 'savePreferences', 'pause']);
+const pendingStops = new Set();
 const store = chrome.storage.local;
 let active;
 let alarmRefresh;
@@ -23,61 +23,51 @@ const pendingReads = new Map();
 const pendingCovers = new Map();
 let coverGeneration = 0;
 
-function desiredAlarmTime(syncTime, lastRun, now) {
-  const daily = nextSyncTime(syncTime, now);
-  const scheduledToday = scheduledTimeToday(syncTime, now);
-  const failedToday = lastRun?.status === 'error' && Number(lastRun.at ?? 0) >= scheduledToday;
-  if (!failedToday || lastRun.waitingForLogin || lastRun.unconfirmed || Number(lastRun.retries ?? 0) > maxRetryAttempts) return daily;
-  const retryAt = Number(lastRun.at) + retryDelayMs;
-  const endOfToday = new Date(now);
-  endOfToday.setHours(23, 59, 59, 999);
-  // A retry that spills into tomorrow is unnecessary; the daily alarm covers it.
-  return retryAt <= endOfToday.getTime() && retryAt < daily ? retryAt : daily;
-}
-
 async function ensureAlarm() {
   for (const name of legacyAlarmNames) await chrome.alarms.clear(name);
-  const { autoSync, binding, syncTime = defaultSyncTime, timeZone, lastRun } =
-    await store.get(['autoSync', 'binding', 'syncTime', 'timeZone', 'lastRun']);
-  if (timeZone !== undefined) await store.remove('timeZone');
-  if (!autoSync || !binding) {
+  const state = await store.get([...settingsKeys, 'timeZone', 'neteaseAccount']);
+  if (state.timeZone !== undefined) await store.remove('timeZone');
+  if (!state.autoSync || !state.binding) {
     await chrome.alarms.clear(alarmName);
     await stopHealth();
     return;
   }
-  const now = Date.now();
-  const existing = await chrome.alarms.get(alarmName);
-  const existingTime = existing?.scheduledTime ?? existing?.when;
-  const desired = desiredAlarmTime(syncTime, lastRun, now);
-  const overdue = typeof existingTime === 'number' && existingTime <= now;
-  const ranSinceExisting = Boolean(existing) && Number(lastRun?.at ?? 0) >= existingTime;
-  // A due alarm that has not produced a run yet may have been delayed by Chrome.
-  // Replacing it would silently skip the current day's sync, so leave it to fire.
-  const pendingDue = overdue && existingTime >= scheduledTimeToday(syncTime, now) && !ranSinceExisting;
-  if (!existing || timeZone !== undefined || (!pendingDue && existingTime !== desired)) {
-    await chrome.alarms.create(alarmName, { when: desired });
+  if (!state.musicSourceId && state.neteaseAccount?.id) {
+    await store.set({ musicSourceId: state.neteaseAccount.id });
   }
-  await scheduleHealth(syncTime);
+  const now = Date.now();
+  const plan = syncPlan(preferencesOf(state), state.pausedUntil, state.lastRun, now);
+  const existing = await chrome.alarms.get(alarmName);
+  const when = existing?.scheduledTime ?? existing?.when;
+  // Reopening the popup must not replace an overdue Chrome alarm with tomorrow's.
+  const pending = plan.due && when >= plan.slot && when <= plan.alarmAt;
+  if (!pending && when !== plan.alarmAt) await chrome.alarms.create(alarmName, { when: plan.alarmAt });
+  if (plan.active) {
+    await scheduleHealth(plan.next);
+  } else {
+    // Stop monitoring without losing the pinned source. Wake on an eligible
+    // day, never during a pause or a whole day deliberately excluded by the user.
+    await stopHealth(true);
+    const midnight = new Date(plan.next);
+    midnight.setHours(0, 0, 0, 0);
+    const preflight = Math.max(plan.next - 15 * 60_000, midnight.getTime(), state.pausedUntil ?? 0);
+    if (preflight < plan.next) await chrome.alarms.create(healthAlarm, { when: preflight });
+  }
 }
 
 function runScheduled(trigger) {
   // All wakeups use the same queue. Re-read settings and lastRun inside it.
   return enqueue(async () => {
     try {
-      const { autoSync, binding, syncTime = defaultSyncTime, lastRun, musicHealth } =
-        await store.get(['autoSync', 'binding', 'syncTime', 'lastRun', 'musicHealth']);
-      if (!autoSync || !binding) return;
+      const state = await store.get(settingsKeys);
+      if (!state.autoSync || !state.binding) return;
       const now = Date.now();
-      const today = scheduledTimeToday(syncTime, now);
-      const attempted = Number(lastRun?.at ?? 0) >= today;
-      const failed = attempted && lastRun.status === 'error';
-      const waiting = failed && lastRun.waitingForLogin;
-      const retry = failed && !waiting && !lastRun.unconfirmed && Number(lastRun.retries ?? 0) <= maxRetryAttempts &&
-        now >= lastRun.at + retryDelayMs;
-      const due = now >= today && (!attempted || retry);
-      const check = trigger === cookieAlarm || now >= checkDueAt(syncTime, musicHealth, now);
+      const plan = syncPlan(preferencesOf(state), state.pausedUntil, state.lastRun, now);
+      if (!plan.active) return;
+      const { due, waiting, slot } = plan;
+      const check = trigger === cookieAlarm || now >= checkDueAt(plan.next, state.musicHealth, now);
       if (due && (trigger === alarmName || trigger === 'startup')) {
-        await handle('sync', { automatic: true });
+        await handle('sync', { automatic: true, slot });
       } else if (check || (waiting && trigger === 'startup')) {
         // Skip only a preflight overlapping a pending daily alarm. Tomorrow's
         // alarm is no reason to skip today's independent health checks.
@@ -87,8 +77,8 @@ function runScheduled(trigger) {
         }
         // A preflight must never change the signature. Only resume a daily run
         // that was actually blocked by the music account earlier today.
-        if (waiting && now >= today) {
-          await handle('sync', { automatic: true });
+        if (waiting) {
+          await handle('sync', { automatic: true, slot });
         } else {
           await observeMusic(trigger === cookieAlarm ? 'cookie' : 'check',
             async () => ({ account: await readNeteaseAccount() }));
@@ -103,9 +93,12 @@ function runScheduled(trigger) {
 
 async function readSongSnapshot(source = 'preview', previewId) {
   const { account, song } = await observeMusic(source, readRecentSong, previewId);
-  const { artwork } = await store.get('artwork');
+  const state = await store.get(['artwork', 'preferences']);
+  const { artwork } = state;
+  const { template, maxAgeHours } = preferencesOf(state);
   const snapshot = {
-    account, signature: song === null ? null : formatSignature(song),
+    account, signature: song === null ? null : formatSignature(song, template),
+    age: song ? ageStatus(song.playedAt, maxAgeHours) : null,
     songId: song?.id ?? null,
     coverUrl: song?.coverUrl ?? (song?.id && artwork?.songId === song.id ? artwork.coverUrl : null), at: Date.now(),
   };
@@ -129,7 +122,7 @@ async function bind(account, replace = false) {
   const sameAccount = existing?.accountId === profile.id;
   if (existing && !sameAccount) {
     await store.set({ autoSync: false });
-    await store.remove(['lastRun', 'lastSync']);
+    await store.remove(['lastRun', 'lastSync', 'pausedUntil']);
     await stopHealth();
     await chrome.alarms.clear(alarmName);
   }
@@ -150,7 +143,7 @@ async function unbind() {
   // An artwork request may finish after the user has cleared their data.
   coverGeneration++;
   pendingCovers.clear();
-  await store.remove(['binding', 'autoSync', 'lastRun', 'lastSync', 'neteaseAccount', 'songSnapshot', 'artwork']);
+  await store.remove(['binding', 'autoSync', 'lastRun', 'lastSync', 'neteaseAccount', 'songSnapshot', 'artwork', 'pausedUntil']);
   await chrome.storage.session.remove(['checkedAccount', 'checkError']);
   await chrome.alarms.clear(alarmName);
   await stopHealth();
@@ -158,15 +151,22 @@ async function unbind() {
   return { status: 'unbound' };
 }
 
-function requirePreview(id, account, snapshot, pinnedId) {
-  if (!id || id !== account?.id || id !== snapshot?.account?.id || (pinnedId && id !== pinnedId)) {
-    throw Object.assign(new Error('请先刷新网易云并核对账号。'), { code: 'PREVIEW_REQUIRED' });
+function checkStop(automatic, state, slot) {
+  const cancel = [...pendingStops].some(request => {
+    if (request.action === 'pause') return automatic && request.revision === (state.settingsRevision ?? 0);
+    return request.bindingId === state.binding.accountId && (automatic || request.action === 'unbind');
+  });
+  if (cancel || (automatic && syncPlan(preferencesOf(state), state.pausedUntil, state.lastRun).slot !== slot)) {
+    throw Object.assign(new Error('同步已取消。'), { code: 'SYNC_CANCELLED' });
   }
 }
 
-async function sync(binding, automatic, previewId) {
+async function sync(state, { automatic, musicId, slot }) {
+  const { binding, autoSync } = state;
   if (!binding) throw new Error('请先检查并绑定你的飞书账号。');
-  const snapshot = await readSongSnapshot(automatic ? 'daily' : 'manual', previewId);
+  const snapshot = await readSongSnapshot(automatic ? 'daily' : 'manual', musicId);
+  checkStop(automatic, state, slot);
+  if (automatic && snapshot.age) return { status: snapshot.age };
   const target = snapshot.signature;
   if (target === null) return { status: 'no-song' };
   const artwork = {
@@ -179,21 +179,38 @@ async function sync(binding, automatic, previewId) {
   if (automatic && !binding.pending && target === binding.lastSyncedSignature) {
     return { status: 'unchanged', signature: target, ...artwork };
   }
-  await store.set({ binding: { ...binding, pending: true } });
-  await submit(target);
-  const { pending, ...state } = binding;
-  await store.set({ binding: { ...state, lastSyncedSignature: target } });
+  checkStop(automatic, state, slot);
+  // Persist an ambiguous outcome *before* issuing PUT. A browser exit after
+  // sending but before recording the response must never replay this slot.
+  const at = Date.now();
+  const update = { lastSync: { status: 'pending', at, automatic } };
+  if (autoSync) update.lastRun = { status: 'error', at, unconfirmed: true, slotAt: slot ?? at };
+  await store.set(update);
+  await submit(target, () => checkStop(automatic, state, slot));
   return { status: 'updated', signature: target, ...artwork };
 }
 
 async function handle(action, message = {}) {
-  const { binding, autoSync, syncTime = defaultSyncTime, lastRun, neteaseAccount, songSnapshot, artwork, musicSourceId } =
-    await store.get(['binding', 'autoSync', 'syncTime', 'lastRun', 'neteaseAccount', 'songSnapshot', 'artwork', 'musicSourceId']);
+  const state = await store.get([...settingsKeys, 'neteaseAccount', 'songSnapshot', 'artwork', 'lastSync']);
+  const { binding, autoSync, lastRun, neteaseAccount, songSnapshot, artwork } = state;
+  const automatic = Boolean(message.automatic);
+  if (!automatic && (['sync', 'schedule', 'unbind'].includes(action) || (action === 'bind' && message.replace))) {
+    if (!binding || message.bindingId !== binding.accountId) {
+      throw Object.assign(new Error('飞书绑定已变化，请重新打开弹窗核对。'), { code: 'FEISHU_ACCOUNT_CHANGED' });
+    }
+    if (action === 'sync' || (action === 'schedule' && message.enabled)) requireRevision(message.revision, state);
+  }
   switch (action) {
+    case 'preferences':
+      return settingsView(state);
+    case 'savePreferences':
+    case 'pause':
+    case 'schedule':
+      return changeSettings(state, message, ensureAlarm).finally(() => restoreBadge().catch(reportFailure));
     case 'status':
       return { name: binding?.accountName,
         binding: binding ? { accountId: binding.accountId, accountName: binding.accountName } : null,
-        autoSync: Boolean(autoSync), syncTime, lastRun, neteaseAccount,
+        ...settingsView(state), syncTime: preferencesOf(state).times[0], lastRun, lastSync: state.lastSync, neteaseAccount,
         songSnapshot: songSnapshot && !songSnapshot.coverUrl && songSnapshot.songId && artwork?.songId === songSnapshot.songId
           ? { ...songSnapshot, coverUrl: artwork.coverUrl } : songSnapshot };
     case 'check':
@@ -205,7 +222,7 @@ async function handle(action, message = {}) {
     case 'preview':
       try {
         const result = await readSongSnapshot();
-        if (autoSync && binding && lastRun?.waitingForLogin && lastRun.at >= scheduledTimeToday(syncTime)) {
+        if (autoSync && binding && syncPlan(preferencesOf(state), state.pausedUntil, lastRun).waiting) {
           // Recover even if the browser missed the login cookie event.
           await scheduleRecovery();
         }
@@ -219,42 +236,34 @@ async function handle(action, message = {}) {
     case 'feishuLogin':
       await chrome.tabs.create({ url: 'https://www.feishu.cn/messenger/', active: true });
       return { opened: true };
-    case 'schedule':
-      if (!binding || typeof message.enabled !== 'boolean') throw new Error('请先绑定你的飞书账号。');
-      {
-        const time = normalizeSyncTime(message.time);
-        const previous = await store.get(['musicSourceId', 'musicHealth', 'lastRun']);
-        const settings = { autoSync: message.enabled, syncTime: time };
-        if (message.enabled && !autoSync) {
-          requirePreview(message.musicId, neteaseAccount, songSnapshot);
-          settings.musicSourceId = message.musicId;
-          // Enabling after today's time schedules the next run, even across
-          // browser restarts. Never inherit an earlier failed day's retry.
-          settings.lastRun = { status: 'scheduled', at: Date.now() };
-        }
-        await store.set(settings);
-        try {
-          await chrome.alarms.clear(alarmName);
-          await ensureAlarm();
-          if (!message.enabled) await store.remove('lastRun');
-        } catch (error) {
-          if (!lastRun) await store.remove('lastRun');
-          await store.set({ autoSync: Boolean(autoSync), syncTime, ...previous });
-          await chrome.alarms.clear(alarmName).catch(() => {});
-          await ensureAlarm().catch(() => {});
-          throw error;
-        }
-        return { autoSync: message.enabled, syncTime: time };
-      }
     case 'sync':
       try {
-        const automatic = Boolean(message.automatic);
-        if (!automatic) requirePreview(message.musicId, neteaseAccount, songSnapshot, autoSync && musicSourceId);
-        const result = await sync(binding, automatic, message.musicId);
+        if (!automatic) requirePreview(message.musicId, state);
+        const result = await sync(state, message);
         const lastSync = { at: Date.now(), status: result.status, automatic };
-        await store.set({ lastSync, ...(autoSync ? { lastRun: lastSync } : {}) });
+        const run = automatic ? { ...lastSync, slotAt: message.slot } : lastSync;
+        const update = { lastSync, ...(autoSync ? { lastRun: run } : {}) };
+        if (result.status === 'updated') {
+          const { pending, ...bound } = binding;
+          update.binding = { ...bound, lastSyncedSignature: result.signature };
+        }
+        await store.set(update).catch(error => {
+          // If persisting a successful response fails, retain the pre-write
+          // marker instead of scheduling a second submission.
+          if (result.status === 'updated') {
+            throw Object.assign(new Error('飞书已接受请求，本机记录保存失败。请核对签名。'),
+              { code: 'FEISHU_UNCONFIRMED' });
+          }
+          throw error;
+        });
         return result;
       } catch (error) {
+        if (error.code === 'SYNC_CANCELLED') {
+          if (lastRun) await store.set({ lastRun });
+          else await store.remove('lastRun');
+          await store.set({ lastSync: { status: 'cancelled', at: Date.now(), automatic } });
+          return { status: 'cancelled' };
+        }
         // A failed manual click must not queue a future automatic write or
         // replace a pending daily recovery with an unrelated retry.
         const now = Date.now();
@@ -266,24 +275,23 @@ async function handle(action, message = {}) {
         };
         if (!message.automatic) {
           // Do not replay a previous daily failure after an ambiguous manual PUT.
-          if (unconfirmed && autoSync && lastRun?.status === 'error') {
-            await store.set({ lastSync, lastRun: {
-              status: 'error', at: now, unconfirmed: true,
-            } });
+          if (autoSync && (unconfirmed || lastRun)) {
+            await store.set({ lastSync, lastRun: unconfirmed
+              ? { status: 'error', at: now, unconfirmed: true } : lastRun });
           } else {
+            if (autoSync) await store.remove('lastRun');
             await store.set({ lastSync });
           }
           throw error;
         }
-        const failedToday = lastRun?.status === 'error' &&
-          Number(lastRun.at ?? 0) >= scheduledTimeToday(syncTime, now);
+        const failedSlot = lastRun?.status === 'error' && (lastRun.slotAt ?? lastRun.at) >= message.slot;
         const waitingForLogin = ['NETEASE_LOGIN_REQUIRED', 'NETEASE_ACCOUNT_CHANGED'].includes(error.code);
         const messageText = error.code === 'FEISHU_ACCOUNT_CHANGED'
           ? '当前飞书账号与已绑定账号不同。' : '请核对飞书账号和签名。';
         await store.set({ lastSync, lastRun: {
-          status: 'error', at: now, waitingForLogin, unconfirmed,
+          status: 'error', at: now, slotAt: message.slot, waitingForLogin, unconfirmed,
           ...(error.musicFailure ? { musicFailure: error.musicFailure } : { message: messageText }),
-          retries: waitingForLogin ? 0 : failedToday ? Number(lastRun.retries ?? 0) + 1 : 1,
+          retries: waitingForLogin ? 0 : failedSlot ? Number(lastRun.retries ?? 0) + 1 : 1,
         } });
         throw error;
       } finally {
@@ -316,7 +324,7 @@ function refreshAlarm() {
 async function artworkFor(value, force = false) {
   const songId = normalizeSongId(value);
   if (!songId) return { songId: null, coverUrl: null };
-  const { artwork } = await store.get('artwork');
+  const { artwork, neteaseAccount } = await store.get(['artwork', 'neteaseAccount']);
   if (!force && artwork?.songId === songId && artwork.coverUrl) return artwork;
   if (!pendingCovers.has(songId)) {
     const generation = coverGeneration;
@@ -324,7 +332,10 @@ async function artworkFor(value, force = false) {
       const result = { songId, coverUrl };
       // A separate cache avoids replacing a newer song snapshot with a late
       // artwork response. Only matching song IDs are combined for display.
-      if (coverUrl && generation === coverGeneration) await store.set({ artwork: result });
+      const current = (await store.get('neteaseAccount')).neteaseAccount;
+      if (coverUrl && generation === coverGeneration && current?.id && current.id === neteaseAccount?.id) {
+        await store.set({ artwork: result });
+      }
       return result;
     }).finally(() => { if (generation === coverGeneration) pendingCovers.delete(songId); });
     pendingCovers.set(songId, request);
@@ -333,6 +344,7 @@ async function artworkFor(value, force = false) {
 }
 
 function run(action, message) {
+  if (action === 'preferences') return handle(action, message);
   if (action === 'cover') return artworkFor(message?.songId, message?.force === true);
   if (action === 'neteaseLogin' || action === 'feishuLogin') return handle(action, message);
   // Each service has its own temporary cookie rule. Read one service at a time,
@@ -355,7 +367,7 @@ function run(action, message) {
   // a refresh. Scheduling only touches local settings and can finish immediately.
   return enqueue(async () => {
     try {
-      return await handle(action, action === 'sync' ? { musicId: message?.musicId } : message);
+      return await handle(action, { ...message, automatic: false, slot: undefined });
     } finally {
       if (action === 'sync') await ensureAlarm().catch(reportFailure);
     }
@@ -363,8 +375,12 @@ function run(action, message) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return;
-  run(message?.action, message).then(
+  const action = message?.action;
+  const page = optionActions.has(action) ? 'options.html' : 'popup.html';
+  if (sender.id !== chrome.runtime.id || sender.url?.split('#')[0] !== chrome.runtime.getURL(page)) return;
+  if (action === 'unbind' || (action === 'pause' && [1, 3, 7].includes(message.days)) ||
+      (action === 'schedule' && message.enabled === false)) pendingStops.add(message);
+  run(action, message).finally(() => pendingStops.delete(message)).then(
     result => reply({ ok: true, result }),
     error => reply({ ok: false, message: error.message, ...(error.code ? { code: error.code } : {}),
       ...(error.changedAccount ? { changedAccount: error.changedAccount } : {}) }),
@@ -383,4 +399,13 @@ chrome.cookies.onChanged.addListener(change => cookieChanged(change).catch(repor
 chrome.runtime.onStartup.addListener(() => runScheduled('startup').catch(reportFailure));
 chrome.runtime.onInstalled.addListener(() => runScheduled('startup').catch(reportFailure));
 listenForNotifications();
+// A terminated worker cannot run its finally blocks. Remove both of this
+// extension's temporary rules in the same queue before any new network reads.
+enqueue(async () => {
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1, 2] }).catch(reportFailure);
+  const { lastSync } = await store.get('lastSync');
+  if (lastSync?.status === 'pending') {
+    await store.set({ lastSync: { ...lastSync, status: 'error', reason: 'unconfirmed' } });
+  }
+}).catch(reportFailure);
 refreshAlarm().then(restoreBadge).catch(reportFailure);

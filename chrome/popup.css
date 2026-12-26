@@ -118,6 +118,8 @@ h2 { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; 
 input[type="time"] { width: 80px; min-width: 80px; height: 34px; padding: 4px 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--ink); background: var(--surface); font-size: 12px; font-variant-numeric: tabular-nums; }
 input[type="time"]:disabled { opacity: .45; }
 input[type="time"]::-webkit-calendar-picker-indicator { width: 11px; margin: 0; padding: 0; opacity: .55; }
+.settings-button { margin-left: auto; min-height: 32px; padding: 4px 6px; white-space: nowrap; border-radius: 8px; color: var(--accent); background: transparent; font-size: 12px; }
+.settings-button:hover { background: color-mix(in oklch, var(--accent) 6%, var(--surface)); }
 .primary { min-height: 36px; padding: 8px 16px; border-radius: 11px; color: var(--surface); background: var(--accent); font-size: 12px; font-weight: 550; white-space: nowrap; transition: background-color 160ms; }
 .primary:not(:disabled):hover { background: var(--accent-hover); }
 

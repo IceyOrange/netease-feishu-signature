@@ -10,7 +10,7 @@ body:
     id: environment
     attributes:
       label: 扩展版本、浏览器版本、操作系统
-      placeholder: 例如 3.1.1 / Chrome 版本号 / macOS
+      placeholder: 例如 3.2.0 / Chrome 版本号 / macOS
     validations:
       required: true
   - type: dropdown
@@ -22,6 +22,8 @@ body:
         - 飞书登录或账号绑定
         - 立即同步
         - 每日同步或重新登录后的补跑
+        - 多时段、工作日或暂停设置
+        - 过期过滤或签名格式
         - 安装、升级或界面
         - 其他
     validations:

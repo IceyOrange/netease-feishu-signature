@@ -63,10 +63,10 @@ async function sessionCookie() {
 export async function prepareFeishuWrite() {
   const session = await sessionCookie();
   const account = await readFeishuAccount();
-  return { account, submit: signature => writeFeishu(signature, session) };
+  return { account, submit: (signature, beforeSend) => writeFeishu(signature, session, beforeSend) };
 }
 
-export async function writeFeishu(signature, verifiedSession) {
+export async function writeFeishu(signature, verifiedSession, beforeSend) {
   const session = await sessionCookie();
   if (verifiedSession !== undefined && session !== verifiedSession) {
     throw new Error('核对期间飞书登录状态发生变化，请刷新后重试。');
@@ -89,6 +89,7 @@ export async function writeFeishu(signature, verifiedSession) {
   });
 
   try {
+    beforeSend?.();
     const response = await fetch(detailsUrl, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
       body: JSON.stringify({ description: signature, descriptionType: 0 }),
@@ -105,6 +106,8 @@ export async function writeFeishu(signature, verifiedSession) {
     }
     return { status: 'submitted' };
   } finally {
-    await rules.updateSessionRules({ removeRuleIds: [requestRule] });
+    // Cleanup failure must not turn an accepted or ambiguous PUT into a retry.
+    const clear = () => rules.updateSessionRules({ removeRuleIds: [requestRule] });
+    await clear().catch(clear).catch(() => console.warn('清理飞书临时规则失败'));
   }
 }

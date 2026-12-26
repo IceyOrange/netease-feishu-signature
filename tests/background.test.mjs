@@ -112,8 +112,9 @@ await import('../chrome/background.mjs');
 function send(action, fields = {}) {
   return new Promise((resolve, reject) => {
     const accepted = onMessage(
-      { action, ...fields },
-      { id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html') },
+      { action, bindingId: local.data.binding?.accountId, revision: local.data.settingsRevision ?? 0, ...fields },
+      { id: chrome.runtime.id, url: chrome.runtime.getURL(
+        ['preferences', 'pause', 'savePreferences'].includes(action) ? 'options.html' : 'popup.html') },
       response => response.ok ? resolve(response.result) : reject(new Error(response.message)),
     );
     if (!accepted) reject(new Error('后台没有接受测试消息'));
@@ -355,8 +356,10 @@ test('已有同步任务时正常排队保存，单个失败不会阻断后续�
     await started.promise;
     pending.push(
       observe(send('schedule', { enabled: false, time: '18:20' })),
-      observe(send('schedule', { enabled: true, musicId: '163', time: '25:00' })),
-      observe(send('schedule', { enabled: true, musicId: '163', time: '19:40' })),
+      // Both messages follow the successful disable. The invalid edit must
+      // leave its revision available to the following valid edit.
+      observe(send('schedule', { enabled: true, musicId: '163', time: '25:00', revision: local.data.settingsRevision + 1 })),
+      observe(send('schedule', { enabled: true, musicId: '163', time: '19:40', revision: local.data.settingsRevision + 1 })),
     );
     release.resolve();
     const results = await Promise.all(pending);
@@ -655,10 +658,15 @@ function monitorFixture(t, time = '09:30') {
     }
     if (url.includes('play-record')) {
       state.history++;
+      if (state.track) return Response.json({ code: 200, data: { list: [{
+        playTime: state.playedAt, data: { name: state.track, ar: [{ name: '示例歌手' }] },
+      }] } });
       if (state.restricted) return Response.json({ code: -460, message: '私密数据' });
     }
     if (options?.method === 'PUT') {
       state.writes++;
+      state.signature = JSON.parse(options.body).description;
+      state.beforeWrite = structuredClone(local.data);
       if (state.response) return Response.json(state.response);
     }
     return originalFetch(url, options);
@@ -1018,4 +1026,272 @@ test('明天的闹钟不会一直推迟今天已到期的账号检查', async t 
   assert.equal(state.accounts, 1);
   assert.equal(state.writes, 0);
   assert.ok(alarms.get('netease-health').when > state.now + 30_000);
+});
+
+async function configure(fields) {
+  const { preferences, revision } = await send('preferences');
+  return send('savePreferences', { preferences: { ...preferences, ...fields }, revision });
+}
+
+test('选项页和弹窗仅能发起各自的操作，旧标签页无法改写新设置或新绑定', async t => {
+  const state = monitorFixture(t);
+  for (const [page, action] of [['options.html', 'sync'], ['popup.html', 'pause'], ['other.html', 'savePreferences']]) {
+    assert.equal(onMessage({ action }, { id: chrome.runtime.id, url: chrome.runtime.getURL(page) }, () => {}), undefined);
+  }
+  await send('preview');
+  const before = await send('preferences');
+  const saved = await configure({ times: ['09:30', '18:10'] });
+  await assert.rejects(send('savePreferences', before), /已变更/);
+  await assert.rejects(send('sync', { revision: before.revision, musicId: '163' }), /已变更/);
+  await assert.rejects(send('pause', { days: 1, revision: before.revision }), /已变更/);
+  await assert.rejects(send('schedule', { enabled: true, musicId: '163', time: '18:10' }), /已在同步设置/);
+  assert.deepEqual(await send('preferences'), saved);
+  const previous = local.data.binding.accountId;
+  local.data.binding = { accountId: 'user_id:another' };
+  for (const action of ['sync', 'unbind', 'schedule']) {
+    await assert.rejects(send(action, { bindingId: previous, musicId: '163', enabled: false, time: '09:30' }), /绑定已变化/);
+  }
+  assert.equal(state.writes, 0);
+});
+
+test('主时刻与附加时刻共存，改到过去的时段不补写，失败时恢复完整计划', async t => {
+  const state = monitorFixture(t, '17:00');
+  await send('preview');
+  await configure({ times: ['17:00', '15:00'], weekdaysOnly: true });
+  await send('schedule', { enabled: true, time: '08:00', musicId: '163' });
+  const plan = await send('preferences');
+  assert.deepEqual(plan.preferences.times, ['08:00', '15:00']);
+  assert.equal(plan.nextAt, Date.parse('2026-12-02T20:00Z'));
+  await onStartup();
+  assert.equal(state.writes, 0);
+  failNextAlarm = true;
+  await assert.rejects(configure({ times: ['14:00'], maxAgeHours: 72, template: '{artist}' }), /闹钟/);
+  assert.deepEqual(await send('preferences'), plan);
+  assert.equal(alarms.get('daily-signature-sync').when, plan.nextAt);
+});
+
+test('跳过非工作日、节假日及其意外唤醒，调休周末恢复且保持来源账号', async t => {
+  const state = monitorFixture(t);
+  state.now = Date.parse('2026-12-04T22:00Z');
+  const plan = await configure({ weekdaysOnly: true, workDates: ['2026-12-06'], skipDates: ['2026-12-07'] });
+  assert.equal(plan.nextAt, Date.parse('2026-12-06T14:30Z'));
+  state.now = Date.parse('2026-12-05T15:00Z');
+  await onStartup();
+  for (const name of ['daily-signature-sync', 'netease-health', 'netease-cookie-check']) await fireAlarm(name);
+  await onCookie(cookieEvent);
+  assert.equal(state.accounts, 0);
+  assert.equal(alarms.has('netease-cookie-check'), false);
+  assert.equal(local.data.musicSourceId, '163');
+  state.now = plan.nextAt;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 1);
+  assert.equal(alarms.get('daily-signature-sync').when, Date.parse('2026-12-08T14:30Z'));
+});
+
+test('一天暂停结束不补过期时段，保留账号、附加时间并自动执行下一次', async t => {
+  const state = monitorFixture(t);
+  state.now += 600_000;
+  await configure({ times: ['09:30', '12:00'] });
+  const pause = await send('pause', { days: 1 });
+  assert.equal(pause.pausedUntil, Date.parse('2026-12-03T14:40Z'));
+  assert.equal(pause.nextAt, Date.parse('2026-12-03T17:00Z'));
+  state.now += 3 * 3600_000;
+  await onStartup();
+  await fireAlarm('daily-signature-sync');
+  await onCookie(cookieEvent);
+  assert.equal(state.accounts, 0);
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.musicSourceId, '163');
+  state.now = pause.pausedUntil + 1;
+  await onStartup();
+  assert.equal(state.writes, 0);
+  state.now = pause.nextAt;
+  await onStartup();
+  assert.equal(state.writes, 1);
+  const paused = await send('pause', { days: 7 });
+  const resumed = await send('pause', { days: 0 });
+  assert.ok(resumed.nextAt < paused.nextAt);
+  assert.equal(resumed.pausedUntil, 0);
+  await onStartup();
+  assert.equal(state.writes, 1);
+});
+
+test('多个时段独立重试，跨时段只处理最新歌曲且自动去重', async t => {
+  const state = monitorFixture(t);
+  state.now -= 60_000;
+  const plan = await configure({ times: ['09:30', '09:40', '09:50', '10:00', '11:00'] });
+  state.now = plan.nextAt;
+  state.response = { code: 99 };
+  await fireAlarm('daily-signature-sync');
+  assert.equal(alarms.get('daily-signature-sync').when, state.now + 600_000);
+  state.now += 600_000;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(local.data.lastRun.retries, 1);
+  state.response = { code: 0 };
+  state.now += 25 * 60_000;
+  await Promise.all([onStartup(), fireAlarm('daily-signature-sync')]);
+  assert.equal(state.writes, 3);
+  assert.equal(local.data.lastRun.slotAt, Date.parse('2026-12-02T15:00Z'));
+  state.now = Date.parse('2026-12-02T16:00Z');
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 3);
+  assert.equal(local.data.lastSync.status, 'unchanged');
+});
+
+test('播放过期或时间未知时只跳过自动任务，手动可按新模板提交，预览和最终签名一致', async t => {
+  const state = monitorFixture(t);
+  state.now -= 60_000;
+  state.track = '新歌';
+  state.playedAt = state.now - 24 * 3600_000;
+  const plan = await configure({ times: ['09:30', '10:30', '11:30'], maxAgeHours: 24, template: '🎧 {artist} / {title}' });
+  state.now = plan.nextAt;
+  await onStartup();
+  assert.equal(local.data.lastSync.status, 'expired');
+  assert.equal(state.writes, 0);
+  const preview = await send('preview');
+  assert.equal(preview.age, 'expired');
+  await send('sync', { musicId: preview.account.id });
+  assert.equal(state.signature, '🎧 示例歌手 / 新歌');
+  assert.equal(state.signature, preview.signature);
+  state.now += 3600_000;
+  state.playedAt = undefined;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(local.data.lastSync.status, 'unknown-time');
+  assert.equal(state.writes, 1);
+  state.now += 3600_000;
+  state.playedAt = Math.floor(state.now / 1000);
+  state.track = '另一首歌';
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.signature, '🎧 示例歌手 / 另一首歌');
+  assert.equal(state.writes, 2);
+});
+
+test('暂停取消待恢复任务，重新登录或立即恢复不会触发旧任务', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  assert.equal(local.data.lastRun.waitingForLogin, true);
+  await send('pause', { days: 3 });
+  state.account = 163;
+  await fireAlarm('netease-cookie-check');
+  await send('pause', { days: 0 });
+  await onStartup();
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.musicSourceId, '163');
+});
+
+test('模拟在 PUT 已发出、响应入库前崩溃，重启不会重复提交本时段', async t => {
+  const state = monitorFixture(t);
+  await onStartup();
+  assert.equal(state.beforeWrite.lastRun.unconfirmed, true);
+  Object.assign(local.data, state.beforeWrite);
+  state.now += 31 * 60_000;
+  await onStartup();
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 1);
+});
+
+function delayOneFetch(target) {
+  const base = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  globalThis.fetch = async (url, options) => {
+    if (url.includes(target)) {
+      started.resolve();
+      await release.promise;
+    }
+    return base(url, options);
+  };
+  return { started: started.promise, resume: release.resolve };
+}
+
+for (const action of ['pause', 'schedule', 'unbind']) {
+  test('在途自动任务收到 ' + action + ' 后，尚未发出的 PUT 会被取消', { timeout: 2000 }, async t => {
+    const state = monitorFixture(t);
+    const request = delayOneFetch('/accounts/web/user');
+    const job = onStartup();
+    await request.started;
+    const view = await send('preferences');
+    assert.equal(view.autoSync, true);
+    const stop = send(action, { enabled: false, time: '09:30', days: 1 });
+    request.resume();
+    await Promise.all([job, stop]);
+    assert.equal(state.writes, 0);
+    await onStartup();
+    assert.equal(state.writes, 0);
+  });
+}
+
+test('旧任务读取时越过下个时段，丢弃旧结果并且只补一次最新时段', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t);
+  state.now -= 60_000;
+  await configure({ times: ['09:30', '09:31'] });
+  state.now += 119_000;
+  const request = delayOneFetch('play-record');
+  const job = fireAlarm('daily-signature-sync');
+  await request.started;
+  state.now += 3_000;
+  request.resume();
+  await job;
+  assert.equal(state.writes, 0);
+  assert.equal(alarms.get('daily-signature-sync').when, state.now + 30_000);
+  state.now += 10_000;
+  await send('status');
+  await setImmediate();
+  assert.equal(alarms.get('daily-signature-sync').when, state.now + 20_000);
+  state.now += 20_000;
+  await fireAlarm('daily-signature-sync');
+  await onStartup();
+  assert.equal(state.writes, 1);
+});
+
+test('延迟的封面返回后不能恢复已登出账号的歌曲记录', async t => {
+  const state = monitorFixture(t);
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, options) => url.includes('/api/song/detail/')
+    ? Response.json({ code: 200, songs: [{ id: 123, al: { picUrl: 'https://p2.music.126.net/x.jpg' } }] })
+    : base(url, options);
+  const request = delayOneFetch('/api/song/detail/');
+  const cover = send('cover', { songId: '123' });
+  await request.started;
+  state.account = null;
+  await assert.rejects(send('preview'), /未返回已登录账号/);
+  request.resume();
+  await cover;
+  assert.equal(local.data.artwork, undefined);
+});
+
+test('临时规则清理异常不会吞掉成功回执或让同一时段重复写入', async t => {
+  const state = monitorFixture(t);
+  const rules = chrome.declarativeNetRequest;
+  const original = rules.updateSessionRules;
+  let failed = false;
+  rules.updateSessionRules = async args => {
+    if (args.removeRuleIds?.includes(1) && state.writes > 0 && !failed) {
+      failed = true;
+      throw new Error('模拟清理失败');
+    }
+  };
+  t.after(() => { rules.updateSessionRules = original; });
+  await onStartup();
+  assert.ok(failed);
+  assert.equal(local.data.lastSync.status, 'updated');
+  state.now += 31 * 60_000;
+  await onStartup();
+  assert.equal(state.writes, 1);
+});
+
+test('成功响应后存储出错会保留未确认状态，避免再次提交', async t => {
+  const state = monitorFixture(t);
+  const original = local.set;
+  local.set = async values => {
+    if (values.lastSync?.status === 'updated') throw new Error('存储临时不可用');
+    return original(values);
+  };
+  t.after(() => { local.set = original; });
+  await onStartup();
+  assert.equal(local.data.lastRun.unconfirmed, true);
+  state.now += 31 * 60_000;
+  await onStartup();
+  assert.equal(state.writes, 1);
 });

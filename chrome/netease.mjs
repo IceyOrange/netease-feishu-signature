@@ -192,6 +192,27 @@ export function accountChanged(account) {
     { code: 'NETEASE_ACCOUNT_CHANGED', changedAccount: account });
 }
 
+function latestPlayback(records) {
+  const now = Date.now();
+  let latest;
+  let best = -1;
+  for (const record of records) {
+    const value = record?.playTime;
+    const raw = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+    const time = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+    // Ten-digit Unix seconds and thirteen-digit milliseconds share one scale.
+    const ms = time < 1e10 ? time * 1000 : time;
+    const playedAt = ms >= 1e12 && ms <= now ? ms : undefined;
+    // Preserve the old ordering for short counters without using them as dates.
+    const rank = playedAt ?? (time < 1e9 ? time : 0);
+    if (rank > best) {
+      latest = { record, playedAt };
+      best = rank;
+    }
+  }
+  return latest;
+}
+
 export async function readRecentSong(expectedId) {
   const context = {};
   const account = await readNeteaseAccount(context);
@@ -207,8 +228,7 @@ export async function readRecentSong(expectedId) {
   const records = result.data?.list;
   if (!Array.isArray(records)) throw new Error('网易云最近播放返回格式异常，请稍后重试。');
   if (!records.length) return { account, song: null };
-  const latest = records.reduce((current, item) =>
-    Number(item?.playTime ?? 0) > Number(current?.playTime ?? 0) ? item : current, records[0]);
+  const { record: latest, playedAt } = latestPlayback(records);
   const song = latest?.data ?? latest?.song ?? latest?.resource;
   const title = typeof song?.name === 'string' ? song.name.trim() : '';
   const artists = song?.ar ?? song?.artists;
@@ -219,7 +239,9 @@ export async function readRecentSong(expectedId) {
   const coverUrl = [song.al?.picUrl, song.album?.picUrl, song.album?.blurPicUrl]
     .map(normalizeCoverUrl).find(Boolean);
   const id = normalizeSongId(song.id ?? song.songId ?? latest.resourceId);
-  return { account, song: { title, artist, ...(id ? { id } : {}), ...(coverUrl ? { coverUrl } : {}) } };
+  return { account, song: {
+    title, artist, ...(playedAt ? { playedAt } : {}), ...(id ? { id } : {}), ...(coverUrl ? { coverUrl } : {}),
+  } };
 }
 
 // The recent-play response can omit artwork. Resolve the exact song ID against

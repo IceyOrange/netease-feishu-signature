@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { accountChanged, openNeteaseLogin } from './netease.mjs';
-import { nextSyncTime } from './schedule.mjs';
+import { activeToday } from './schedule.mjs';
+import { preferencesOf } from './preferences.mjs';
+
+function monitoring(state) {
+  return state.autoSync && state.binding && activeToday(preferencesOf(state), state.pausedUntil);
+}
+
+const monitorKeys = ['autoSync', 'binding', 'preferences', 'pausedUntil'];
 
 const store = chrome.storage.local;
 export const healthAlarm = 'netease-health';
@@ -59,17 +66,17 @@ export function listenForNotifications() {
   chrome.permissions.onAdded.addListener(register);
 }
 
-export function checkDueAt(syncTime, health, now) {
+export function checkDueAt(nextSlot, health, now) {
   const interval = health?.state === 'temporary' && health.failures <= 3 ? halfHour : sixHours;
   const last = Math.min(health?.at ?? 0, now);
-  const preflight = nextSyncTime(syncTime, now) - 15 * 60_000;
+  const preflight = nextSlot - 15 * 60_000;
   return Math.min(last + interval, last < preflight ? preflight : Infinity);
 }
 
-export async function scheduleHealth(syncTime) {
+export async function scheduleHealth(nextSlot) {
   const { musicHealth } = await store.get('musicHealth');
   const now = Date.now();
-  const due = checkDueAt(syncTime, musicHealth, now);
+  const due = checkDueAt(nextSlot, musicHealth, now);
   const alarm = await chrome.alarms.get(healthAlarm);
   const existing = alarm?.scheduledTime ?? alarm?.when;
   // Never keep postponing an overdue check when the popup is reopened.
@@ -77,18 +84,18 @@ export async function scheduleHealth(syncTime) {
   await chrome.alarms.create(healthAlarm, { when: Math.max(now + 30_000, due) });
 }
 
-export async function stopHealth() {
+export async function stopHealth(keepSource = false) {
   await Promise.all([chrome.alarms.clear(healthAlarm), chrome.alarms.clear(cookieAlarm)]);
-  await store.remove(['musicSourceId', 'musicHealth']);
+  await store.remove(keepSource ? ['musicHealth'] : ['musicSourceId', 'musicHealth']);
   await chrome.storage.session.remove('loginChecks');
   await display(null, false).catch(() => {});
 }
 
 export async function restoreBadge() {
-  const { autoSync, binding, musicHealth, lastRun } =
-    await store.get(['autoSync', 'binding', 'musicHealth', 'lastRun']);
+  const settings = await store.get([...monitorKeys, 'musicHealth', 'lastRun']);
+  const { musicHealth, lastRun } = settings;
   let state = 'ok';
-  if (autoSync && binding) {
+  if (monitoring(settings)) {
     state = musicHealth?.state ?? 'ok';
     if (state === 'ok' && lastRun?.status === 'error') {
       state = lastRun.unconfirmed ? 'uncertain' : 'sync';
@@ -113,8 +120,7 @@ export async function cookieChanged({ cookie, removed, cause }) {
 // user opens the login page, check at about 30s, 2min and 5min at most.
 export async function openLogin() {
   await openNeteaseLogin();
-  const { autoSync, binding } = await store.get(['autoSync', 'binding']);
-  if (!autoSync || !binding) return;
+  if (!monitoring(await store.get(monitorKeys))) return;
   await chrome.storage.session.set({ loginChecks: 2 });
   await scheduleRecovery();
 }
@@ -122,8 +128,8 @@ export async function openLogin() {
 export async function continueLoginChecks() {
   const { loginChecks } = await chrome.storage.session.get('loginChecks');
   if (!loginChecks) return;
-  const { autoSync, binding, musicHealth } = await store.get(['autoSync', 'binding', 'musicHealth']);
-  if (!autoSync || !binding || !['login', 'changed', 'temporary'].includes(musicHealth?.state)) {
+  const state = await store.get([...monitorKeys, 'musicHealth']);
+  if (!monitoring(state) || !['login', 'changed', 'temporary'].includes(state.musicHealth?.state)) {
     await chrome.storage.session.remove('loginChecks');
     return;
   }
@@ -132,8 +138,7 @@ export async function continueLoginChecks() {
 }
 
 export async function scheduleRecovery(delayInMinutes = 0.5) {
-  const { autoSync, binding } = await store.get(['autoSync', 'binding']);
-  if (!autoSync || !binding) return;
+  if (!monitoring(await store.get(monitorKeys))) return;
   const existing = await chrome.alarms.get(cookieAlarm);
   // A real login can bring a later fallback forward. Never postpone a check.
   if (existing && (existing.scheduledTime ?? 0) <= Date.now() + delayInMinutes * 60_000) return;
@@ -162,8 +167,8 @@ export async function observeMusic(source, read, previewId) {
   } catch (failure) {
     error = failure;
   }
-  const { autoSync, binding, musicHealth, musicSourceId, neteaseAccount, musicLog = [] } =
-    await store.get(['autoSync', 'binding', 'musicHealth', 'musicSourceId', 'neteaseAccount', 'musicLog']);
+  const settings = await store.get([...monitorKeys, 'musicHealth', 'musicSourceId', 'neteaseAccount', 'musicLog']);
+  const { autoSync, binding, musicHealth, musicSourceId, neteaseAccount, musicLog = [] } = settings;
   const enabled = Boolean(autoSync && binding);
   const account = result?.account ?? error?.changedAccount;
   // Migrate the last known account before a confirmed logout clears its cache.
@@ -185,7 +190,7 @@ export async function observeMusic(source, read, previewId) {
   if (account) updates.neteaseAccount = account;
   // Only fixed categories and timestamps enter the diagnostic ring.
   updates.musicLog = [...musicLog.slice(-19), { at, source, reason }];
-  if (enabled) {
+  if (monitoring(settings)) {
     updates.musicHealth = {
       at, state,
       failures: state === 'temporary' ? (musicHealth?.failures ?? 0) + 1 : 0,
@@ -193,7 +198,7 @@ export async function observeMusic(source, read, previewId) {
     };
   }
   await store.set(updates);
-  if (enabled) await display(updates.musicHealth, true).catch(() => {});
+  if (updates.musicHealth) await display(updates.musicHealth, true).catch(() => {});
   if (error) {
     error.musicFailure = reason;
     throw error;

@@ -85,6 +85,30 @@ test('最近播放取播放时间最新的一首，兼容歌曲字段', async ()
   });
 });
 
+test('先统一播放时间的秒和毫秒，再按精确时间选出最新一首', async () => {
+  const latest = Date.parse('2025-01-01T00:00:00Z');
+  const data = { name: '最新歌曲', ar: [{ name: '歌手' }] };
+  for (const playTime of [latest / 1000, String(latest / 1000), latest, String(latest)]) {
+    recent = Response.json({ code: 200, data: { list: [
+      { playTime: 'bad', data: { ...data, name: '无效时间' } },
+      { playTime: latest - 1, data: { ...data, name: '较早歌曲' } },
+      { playTime, data },
+      { playTime: Date.now() + 86_400_000, data: { ...data, name: '错误的未来时间' } },
+    ] } });
+    assert.deepEqual((await readRecentSong()).song, { title: '最新歌曲', artist: '歌手', playedAt: latest });
+  }
+});
+
+test('可显示时间未知的歌曲，但不把读取时刻、计数器或畸形值当作播放时间', async () => {
+  const now = Date.now();
+  for (const playTime of [null, undefined, 0, -5, 500, 'bad', [now], now + 86_400_000, now * 1000, now - 0.5]) {
+    recent = Response.json({ code: 200, data: { list: [
+      { playTime, data: { name: '歌曲', ar: [{ name: '歌手' }] } },
+    ] } });
+    assert.deepEqual((await readRecentSong()).song, { title: '歌曲', artist: '歌手' });
+  }
+});
+
 test('明确的空列表返回无最近播放', async () => {
   recent = Response.json({ code: 200, data: { list: [] } });
   assert.equal((await readRecentSong()).song, null);

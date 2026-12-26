@@ -11,6 +11,10 @@ let bindingId;
 let bindingReady = false;
 let musicId;
 let hasSong = false;
+let revision = 0;
+let pausedUntil = 0;
+let preferences;
+let ageHint = '';
 let busy = false;
 let initializing = true;
 let checking = false;
@@ -98,7 +102,9 @@ function songStatus(signature, emptyText = '暂无最近播放', coverUrl, songI
   songCover(signature, coverUrl, songId);
 }
 
-function showPreview({ account, signature, coverUrl, songId }) {
+function showPreview({ account, signature, coverUrl, songId, age }) {
+  ageHint = age === 'expired' ? '歌曲超出设置的时限，自动同步会跳过。仍可手动同步。'
+    : age === 'unknown-time' ? '播放时间未知，自动同步会跳过。仍可手动同步。' : '';
   musicId = account.id;
   accountStatus('neteaseAccount', account.name);
   songStatus(signature, undefined, coverUrl, songId);
@@ -131,6 +137,22 @@ async function send(action, fields) {
   return response.result;
 }
 
+function showPlan(state) {
+  revision = state.revision ?? revision;
+  preferences = state.preferences ?? preferences;
+  pausedUntil = state.pausedUntil ?? 0;
+  byId('scheduleState').title = state.nextAt
+    ? '下次同步 ' + new Date(state.nextAt).toLocaleString('zh-CN', { hour12: false }) : '';
+}
+
+function planLabel() {
+  if (!byId('auto').checked) return '已关闭';
+  if (pausedUntil > Date.now()) return '已暂停';
+  const count = preferences?.times?.length ?? 1;
+  if (preferences?.weekdaysOnly) return count > 1 ? '工作日 ' + count + ' 次' : '仅工作日';
+  return count > 1 ? '每天 ' + count + ' 次' : '已开启';
+}
+
 function updateControls() {
   const blocked = busy || initializing;
   document.querySelector('main').setAttribute('aria-busy', String(blocked));
@@ -148,7 +170,7 @@ function updateControls() {
   byId('unbind').disabled = blocked || !bound;
   byId('scheduleState').textContent = checking ? '核对账号中…' : !bindingReady
     ? bound ? '请检查飞书账号' : '绑定飞书后开启'
-    : !musicId ? '请刷新网易云' : byId('auto').checked ? '已开启' : '已关闭';
+    : !musicId ? '请刷新网易云' : planLabel();
 }
 
 function showAccount(account) {
@@ -159,8 +181,8 @@ function showAccount(account) {
   byId('check').title = '刷新飞书账号';
   if (!bindingReady) {
     byId('current').textContent = bound
-      ? '当前账号与已绑定账号不同；改绑后每日同步会关闭。'
-      : '同步会覆盖此账号的签名，能查看签名的人将看到歌名和歌手。';
+      ? '当前账号与已绑定账号不同。改绑后每日同步会关闭。'
+      : '同步会覆盖此账号的签名，能查看签名的人会看到你设置的内容。';
     byId('bind').textContent = bound ? '改绑为此账号' : '绑定此账号';
   }
   updateControls();
@@ -200,6 +222,7 @@ byId('neteaseRefresh').addEventListener('click', () => work(async () => {
   coverLookups.clear();
   failedCovers.clear();
   showPreview(await send('preview'));
+  status(ageHint);
 }));
 byId('check').addEventListener('click', () => work(async () => {
   checking = true;
@@ -215,8 +238,9 @@ byId('check').addEventListener('click', () => work(async () => {
     updateControls();
   }
 }));
+byId('settings').addEventListener('click', () => work(() => chrome.runtime.openOptionsPage()));
 byId('bind').addEventListener('click', () => work(async () => {
-  const result = await send('bind', { account: checkedAccount, replace: bound });
+  const result = await send('bind', { account: checkedAccount, replace: bound, bindingId });
   bound = true;
   bindingId = result.accountId;
   bindingReady = true;
@@ -225,7 +249,7 @@ byId('bind').addEventListener('click', () => work(async () => {
   if (!result.autoSync) byId('auto').checked = savedSchedule.enabled = false;
 }));
 byId('sync').addEventListener('click', () => work(async () => {
-  const result = await send('sync', { musicId });
+  const result = await send('sync', { musicId, bindingId, revision });
   if (result.status === 'updated' || result.status === 'unchanged') {
     songStatus(result.signature, undefined, result.coverUrl, result.songId);
   } else if (result.status === 'no-song') {
@@ -245,7 +269,8 @@ byId('cancelUnbind').addEventListener('click', () => {
   byId('unbind').focus();
 });
 byId('confirmUnbind').addEventListener('click', () => work(async () => {
-  await send('unbind');
+  await send('unbind', { bindingId });
+  pausedUntil = 0;
   bound = false;
   bindingId = undefined;
   musicId = undefined;
@@ -270,7 +295,9 @@ async function saveSchedule() {
     time: byId('syncTime').value,
   };
   try {
-    await send('schedule', { ...schedule, ...(schedule.enabled ? { musicId } : {}) });
+    const saved = await send('schedule', { ...schedule, bindingId, revision, ...(schedule.enabled ? { musicId } : {}) });
+    showPlan(saved);
+    if (saved.syncTime) byId('syncTime').value = schedule.time = saved.syncTime;
     savedSchedule = schedule;
     if (!schedule.enabled && !musicId) status('每日同步已关闭。要使用新账号，请先刷新网易云。');
   } catch (error) {
@@ -295,6 +322,7 @@ async function initialize() {
     updateControls();
     return;
   }
+  showPlan(state);
   bound = Boolean(state.binding?.accountId);
   bindingId = state.binding?.accountId;
   // Cached account names are for display only; writes still require a live check.
@@ -318,15 +346,17 @@ async function initialize() {
   let previewError;
   let previewNeedsLogin = false;
   let checkError;
-  const previousError = state.autoSync && state.lastRun?.status === 'error'
-    ? state.lastRun.unconfirmed ? '飞书未确认上次写入，请先在飞书核对签名。'
-      : state.lastRun.musicFailure ? '上次每日同步未完成，可在扩展选项中查看记录。'
-        : '上次每日同步失败。' + (state.lastRun.message || '请核对飞书账号。')
-    : '';
+  let previousError = '';
+  if (state.lastSync?.reason === 'unconfirmed' || (state.lastRun?.unconfirmed && state.lastSync?.status !== 'pending')) {
+    previousError = '飞书未确认上次写入，请先在飞书核对签名。';
+  } else if (state.autoSync && state.lastRun?.status === 'error' && state.lastSync?.status !== 'pending') {
+    previousError = state.lastRun.musicFailure ? '上次每日同步未完成，可在扩展选项中查看记录。'
+      : '上次每日同步失败。' + (state.lastRun.message || '请核对飞书账号。');
+  }
   const refreshVersion = actionVersion;
   const showRefreshError = () => {
     if (!busy && actionVersion === refreshVersion) {
-      status(checkError || previewError || previousError,
+      status(checkError || previewError || previousError || ageHint,
         Boolean(checkError || (previewError ? !previewNeedsLogin : previousError)));
     }
   };

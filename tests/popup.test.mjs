@@ -299,7 +299,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const ui = await loadPopup();
     ui.get('auto').checked = true;
     await ui.fire('auto', 'change');
-    assert.deepEqual(ui.calls.at(-1), { action: 'schedule', enabled: true, time: '09:30', musicId: '163' });
+    assert.deepEqual(ui.calls.at(-1), { action: 'schedule', bindingId: account.id, revision: 0, enabled: true, time: '09:30', musicId: '163' });
     assert.equal(ui.get('scheduleState').textContent, '已开启');
   });
 
@@ -374,7 +374,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
       assert.equal(ui.get('syncTime').disabled, true);
       ui.get('auto').checked = false;
       await ui.fire('auto', 'change');
-      assert.deepEqual(ui.calls.at(-1), { action: 'schedule', enabled: false, time: '09:30' });
+      assert.deepEqual(ui.calls.at(-1), { action: 'schedule', bindingId: account.id, revision: 0, enabled: false, time: '09:30' });
       assert.equal(ui.get('auto').disabled, true);
     }
   });
@@ -383,7 +383,7 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     const ui = await loadPopup({ responses: { sync: { ok: false, code: 'NETEASE_ACCOUNT_CHANGED',
       message: '请刷新', changedAccount: { id: '456', name: '另一个账号' } } } });
     await ui.fire('sync');
-    assert.deepEqual(ui.calls.at(-1), { action: 'sync', musicId: '163' });
+    assert.deepEqual(ui.calls.at(-1), { action: 'sync', musicId: '163', bindingId: account.id, revision: 0 });
     assert.equal(ui.get('sync').disabled, true);
     assert.equal(ui.get('auto').disabled, true);
     assert.equal(ui.get('song').textContent, '请核对账号');
@@ -405,6 +405,25 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
         lastRun: { status: 'error', unconfirmed, message: '飞书更新签名失败' } } });
       assert.match(ui.get('status').textContent, unconfirmed ? /核对签名/ : /飞书更新签名失败/);
     }
+  });
+
+  await t.test('工作日与多时段显示在原开关下方，暂停只影响自动同步', async () => {
+    const state = { autoSync: true, revision: 3, preferences: { times: ['09:30', '18:00'], weekdaysOnly: true } };
+    const working = await loadPopup({ state });
+    assert.equal(working.get('scheduleState').textContent, '工作日 2 次');
+    const paused = await loadPopup({ state: { ...state, pausedUntil: Date.now() + 60000 },
+      responses: { preview: { ok: true, result: {
+        age: 'expired', signature: '🎧 歌手 · 歌曲', account: { id: '163', name: '示例' },
+      } } } });
+    assert.equal(paused.get('scheduleState').textContent, '已暂停');
+    assert.equal(paused.get('sync').disabled, false);
+    assert.match(paused.get('status').textContent, /仍可手动/);
+    assert.equal(paused.get('song').title, '🎧 歌手 · 歌曲');
+  });
+
+  await t.test('手动写入中断的提示在关闭定时后依然可见', async () => {
+    const ui = await loadPopup({ state: { autoSync: false, lastSync: { reason: 'unconfirmed' } } });
+    assert.match(ui.get('status').textContent, /核对签名/);
   });
 
   await t.test('手动核对账号时显示核对中状态', async () => {

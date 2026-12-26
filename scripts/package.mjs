@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import './validate.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -18,7 +17,7 @@ const notices = ['LICENSE', 'NOTICE', 'TRADEMARKS.md', 'PRIVACY.md'];
 // from accidentally becoming part of a public release.
 const files = [
   'manifest.json', 'background.mjs', 'cover.mjs', 'feishu.mjs', 'netease.mjs',
-  'schedule.mjs', 'session.mjs', 'signature.mjs',
+  'preferences.mjs', 'schedule.mjs', 'session.mjs', 'settings.mjs', 'signature.mjs',
   'popup.css', 'popup.html', 'popup.mjs', 'options.css', 'options.html', 'options.mjs',
   'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/icon-128.png',
   'assets/soft-service-icons.webp', ...notices,
@@ -37,6 +36,11 @@ try {
     chmodSync(target, 0o644);
     utimesSync(target, timestamp, timestamp);
   }
+  // Check the files actually shipped, so an import missing from the allowlist
+  // cannot be resolved accidentally from the development directory.
+  execFileSync(process.execPath, [
+    '--experimental-vm-modules', '--no-warnings', join(root, 'scripts', 'validate.mjs'), stage,
+  ], { stdio: 'inherit' });
   const archive = execFileSync('zip', ['-Xq', '-', ...files], {
     cwd: stage, env: { ...process.env, TZ: 'UTC', ZIPOPT: '' }, maxBuffer: 16 * 1024 * 1024,
   });
