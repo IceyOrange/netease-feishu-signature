@@ -133,3 +133,12 @@ input[type="time"]::-webkit-calendar-picker-indicator { width: 11px; margin: 0; 
 #status:not(:empty) { padding-top: var(--space-md); }
 #status.error { color: var(--danger); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+#updateLink:not([hidden]) {
+  display: block;
+  width: fit-content;
+  margin-top: var(--space-md);
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: none;
+}
+#updateLink:hover { text-decoration: underline; }

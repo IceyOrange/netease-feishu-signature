@@ -7,6 +7,7 @@ import { formatSignature, ageStatus } from './signature.mjs';
 import { syncPlan } from './schedule.mjs';
 import { preferencesOf } from './preferences.mjs';
 import { changeSettings, requirePreview, requireRevision, settingsKeys, settingsView } from './settings.mjs';
+import { checkUpdates, getUpdateState, scheduleUpdates, setAutoCheck, updateAlarm, updateVersion } from './updates.mjs';
 import {
   healthAlarm, cookieAlarm, checkDueAt, scheduleHealth, stopHealth, restoreBadge,
   openLogin, continueLoginChecks, cookieChanged, scheduleRecovery, listenForNotifications, observeMusic,
@@ -14,7 +15,7 @@ import {
 
 const alarmName = 'daily-signature-sync';
 const legacyAlarmNames = ['daily-hong-kong-sync', 'daily-10-hong-kong'];
-const optionActions = new Set(['preferences', 'savePreferences', 'pause']);
+const optionActions = new Set(['preferences', 'savePreferences', 'pause', 'updateState', 'checkUpdates', 'autoCheck']);
 const pendingStops = new Set();
 const store = chrome.storage.local;
 let active;
@@ -190,8 +191,18 @@ async function sync(state, { automatic, musicId, slot }) {
   return { status: 'updated', signature: target, ...artwork };
 }
 
-async function handle(action, message = {}) {
-  const state = await store.get([...settingsKeys, 'neteaseAccount', 'songSnapshot', 'artwork', 'lastSync']);
+function handle(action, message) {
+  // Installation holds this lock exclusively. Keep the shared lock through
+  // the final storage write, including cancellation and unconfirmed results.
+  const work = () => performAction(action, message);
+  if (action === 'sync' && globalThis.navigator?.locks) {
+    return navigator.locks.request('signature-extension-install', { mode: 'shared' }, work);
+  }
+  return work();
+}
+
+async function performAction(action, message = {}) {
+  const state = await store.get([...settingsKeys, 'neteaseAccount', 'songSnapshot', 'artwork', 'lastSync', 'extensionUpdates']);
   const { binding, autoSync, lastRun, neteaseAccount, songSnapshot, artwork } = state;
   const automatic = Boolean(message.automatic);
   if (!automatic && (['sync', 'schedule', 'unbind'].includes(action) || (action === 'bind' && message.replace))) {
@@ -208,7 +219,7 @@ async function handle(action, message = {}) {
     case 'schedule':
       return changeSettings(state, message, ensureAlarm).finally(() => restoreBadge().catch(reportFailure));
     case 'status':
-      return { name: binding?.accountName,
+      return { name: binding?.accountName, updateVersion: updateVersion(state.extensionUpdates),
         binding: binding ? { accountId: binding.accountId, accountName: binding.accountName } : null,
         ...settingsView(state), syncTime: preferencesOf(state).times[0], lastRun, lastSync: state.lastSync, neteaseAccount,
         songSnapshot: songSnapshot && !songSnapshot.coverUrl && songSnapshot.songId && artwork?.songId === songSnapshot.songId
@@ -343,7 +354,15 @@ async function artworkFor(value, force = false) {
   return pendingCovers.get(songId);
 }
 
+function showUpdateResult(request) {
+  return request.finally(() => restoreBadge().catch(reportFailure));
+}
+
 function run(action, message) {
+  // GitHub never needs a cookie rule or a place in the signature write queue.
+  if (action === 'updateState') return getUpdateState();
+  if (action === 'checkUpdates') return showUpdateResult(checkUpdates());
+  if (action === 'autoCheck') return showUpdateResult(setAutoCheck(message.enabled));
   if (action === 'preferences') return handle(action, message);
   if (action === 'cover') return artworkFor(message?.songId, message?.force === true);
   if (action === 'neteaseLogin' || action === 'feishuLogin') return handle(action, message);
@@ -388,6 +407,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === updateAlarm) return showUpdateResult(scheduleUpdates()).catch(reportFailure);
   if ([alarmName, healthAlarm, cookieAlarm].includes(alarm.name)) {
     return runScheduled(alarm.name).catch(reportFailure);
   }
@@ -396,8 +416,12 @@ function reportFailure(error) {
   console.warn('后台检查或同步未完成', error.code ?? 'unavailable');
 }
 chrome.cookies.onChanged.addListener(change => cookieChanged(change).catch(reportFailure));
-chrome.runtime.onStartup.addListener(() => runScheduled('startup').catch(reportFailure));
-chrome.runtime.onInstalled.addListener(() => runScheduled('startup').catch(reportFailure));
+function startup() {
+  showUpdateResult(scheduleUpdates()).catch(reportFailure);
+  return runScheduled('startup').catch(reportFailure);
+}
+chrome.runtime.onStartup.addListener(startup);
+chrome.runtime.onInstalled.addListener(startup);
 listenForNotifications();
 // A terminated worker cannot run its finally blocks. Remove both of this
 // extension's temporary rules in the same queue before any new network reads.
@@ -409,3 +433,4 @@ enqueue(async () => {
   }
 }).catch(reportFailure);
 refreshAlarm().then(restoreBadge).catch(reportFailure);
+showUpdateResult(scheduleUpdates()).catch(reportFailure);

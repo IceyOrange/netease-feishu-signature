@@ -33,6 +33,7 @@ function feedback(message, error = false) {
 }
 
 function controls() {
+  byId('preferences').dataset.editing = String(dirty || busy);
   byId('fields').disabled = busy || !state;
   byId('save').disabled = busy || !state || stale || !dirty;
   byId('reload').hidden = !stale && Boolean(state);

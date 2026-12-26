@@ -3,6 +3,7 @@
 import { accountChanged, openNeteaseLogin } from './netease.mjs';
 import { activeToday } from './schedule.mjs';
 import { preferencesOf } from './preferences.mjs';
+import { updateVersion } from './updates.mjs';
 
 function monitoring(state) {
   return state.autoSync && state.binding && activeToday(preferencesOf(state), state.pausedUntil);
@@ -22,6 +23,7 @@ const labels = {
   temporary: ['…', '#B36200', '网易云暂时无法读取'],
   sync: ['!', '#C52F3B', '上次每日同步未完成，点击查看原因'],
   uncertain: ['!', '#C52F3B', '飞书未确认写入，请先在飞书核对签名'],
+  update: ['↑', '#2563EB', '有新版本，点击查看更新'],
   ok: ['', '', '网易云听歌同步飞书签名'],
 };
 
@@ -38,8 +40,7 @@ async function canNotify() {
 
 async function display(health, enabled) {
   const state = enabled ? health?.state ?? 'ok' : 'ok';
-  if (enabled) await restoreBadge();
-  else await badge('ok');
+  await restoreBadge();
   if (!(await canNotify())) return;
   if (state !== 'login') {
     await chrome.notifications.clear(notificationId);
@@ -91,8 +92,16 @@ export async function stopHealth(keepSource = false) {
   await display(null, false).catch(() => {});
 }
 
-export async function restoreBadge() {
-  const settings = await store.get([...monitorKeys, 'musicHealth', 'lastRun']);
+// Music and release requests finish independently. Serialize the three
+// action API calls so a late update cannot overwrite a login warning.
+let badgeQueue = Promise.resolve();
+export function restoreBadge() {
+  badgeQueue = badgeQueue.catch(() => {}).then(refreshBadge);
+  return badgeQueue;
+}
+
+async function refreshBadge() {
+  const settings = await store.get([...monitorKeys, 'musicHealth', 'lastRun', 'extensionUpdates']);
   const { musicHealth, lastRun } = settings;
   let state = 'ok';
   if (monitoring(settings)) {
@@ -101,6 +110,7 @@ export async function restoreBadge() {
       state = lastRun.unconfirmed ? 'uncertain' : 'sync';
     }
   }
+  if (state === 'ok' && updateVersion(settings.extensionUpdates)) state = 'update';
   await badge(state).catch(() => {});
 }
 

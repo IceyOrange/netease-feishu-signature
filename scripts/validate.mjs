@@ -75,11 +75,12 @@ for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
 for (const id of [
   'times', 'addTime', 'weekdaysOnly', 'skipDates', 'workDates', 'maxAgeHours',
   'template', 'preview', 'save', 'pauseDays', 'pause', 'nextAt',
+  'updates', 'autoCheck', 'checkUpdates', 'install', 'chooseFolder', 'locate', 'forget', 'reloadExtension',
   'notify', 'feedback', 'lastSync', 'rows', 'empty', 'clear',
 ]) {
   assert(options.includes(`id="${id}"`), `options.html 缺少 #${id}`);
 }
-for (const id of ['neteaseLogin', 'song', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
+for (const id of ['updateLink', 'neteaseLogin', 'song', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
   assert(html.includes(`id="${id}"`), `popup.html 缺少 #${id}`);
 }
 

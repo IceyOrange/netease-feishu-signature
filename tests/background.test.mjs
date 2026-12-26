@@ -4,6 +4,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { nextSyncTime } from '../chrome/schedule.mjs';
+import { updateAlarm } from '../chrome/updates.mjs';
 
 function storageArea(initial = {}) {
   const data = { ...initial };
@@ -28,9 +29,11 @@ const alarms = new Map();
 let onMessage;
 let onAlarm;
 let onStartup;
+let onInstalled;
 let onCookie;
 let onNotification;
 let badge;
+let badgeColor;
 let notifyAllowed = false;
 let notices = 0;
 let opened;
@@ -42,7 +45,7 @@ globalThis.chrome = {
   storage: { local, session },
   action: {
     async setBadgeText({ text }) { badge = text; },
-    async setBadgeBackgroundColor() {},
+    async setBadgeBackgroundColor({ color }) { badgeColor = color; },
     async setTitle() {},
   },
   permissions: { async contains() { return notifyAllowed; }, onAdded: { addListener() {} } },
@@ -75,14 +78,22 @@ globalThis.chrome = {
   tabs: { async create({ url }) { opened = url; return { id: 1 }; } },
   runtime: {
     id: 'test-extension',
+    getManifest() { return { version: '3.2.0' }; },
     getURL(path) { return `chrome-extension://test-extension/${path}`; },
     onMessage: { addListener(listener) { onMessage = listener; } },
     onStartup: { addListener(listener) { onStartup = listener; } },
-    onInstalled: { addListener() {} },
+    onInstalled: { addListener(listener) { onInstalled = listener; } },
   },
 };
 
+const releaseUrl = 'https://api.github.com/repos/IceyOrange/netease-feishu-signature/releases/latest';
+function githubRelease(version) {
+  return Response.json({ tag_name: 'v' + version, prerelease: false, draft: false,
+    assets: [{ name: 'netease-feishu-signature.zip', state: 'uploaded' }] });
+}
+
 globalThis.fetch = async (url, options = {}) => {
+  if (url === releaseUrl) return githubRelease('3.2.0');
   if (url === 'https://login.feishu.cn/accounts/web/user') {
     return Response.json({ code: 0, data: { user: currentFeishu } });
   }
@@ -108,13 +119,15 @@ after(() => {
   else process.env.TZ = originalZone;
 });
 await import('../chrome/background.mjs');
+await setImmediate();
 
 function send(action, fields = {}) {
   return new Promise((resolve, reject) => {
     const accepted = onMessage(
       { action, bindingId: local.data.binding?.accountId, revision: local.data.settingsRevision ?? 0, ...fields },
       { id: chrome.runtime.id, url: chrome.runtime.getURL(
-        ['preferences', 'pause', 'savePreferences'].includes(action) ? 'options.html' : 'popup.html') },
+        ['preferences', 'pause', 'savePreferences', 'updateState', 'checkUpdates', 'autoCheck'].includes(action)
+          ? 'options.html' : 'popup.html') },
       response => response.ok ? resolve(response.result) : reject(new Error(response.message)),
     );
     if (!accepted) reject(new Error('后台没有接受测试消息'));
@@ -126,6 +139,15 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test('后台首次加载即建立独立的 GitHub 检查，无需绑定账号或开启每日同步', async () => {
+  const state = await send('updateState');
+  assert.equal(state.auto, true);
+  assert.equal(state.latest, '3.2.0');
+  assert.equal(state.available, false);
+  assert.equal(alarms.get(updateAlarm).when, state.checkedAt + 24 * 3600_000);
+  assert.equal((await send('status')).updateVersion, '');
+});
 
 test('网易云未登录跨消息传递状态码并清除身份与歌曲缓存', async () => {
   const originalFetch = globalThis.fetch;
@@ -649,6 +671,7 @@ function monitorFixture(t, time = '09:30') {
   Object.assign(local.data, {
     autoSync: true, syncTime: time, neteaseAccount: { id: '163', name: '原账号' },
     binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+    extensionUpdates: { auto: false },
   });
   globalThis.fetch = async (url, options) => {
     if (url.includes('/nuser/account/get')) {
@@ -684,6 +707,153 @@ async function fireAlarm(name) {
   alarms.delete(name);
   await onAlarm({ name });
 }
+
+test('只有设置页能控制检查，关闭提醒时手动查到更新也不会显示角标', async t => {
+  monitorFixture(t);
+  const base = globalThis.fetch;
+  globalThis.fetch = (url, options) => url === releaseUrl ? githubRelease('3.10.0') : base(url, options);
+  for (const action of ['updateState', 'checkUpdates', 'autoCheck']) {
+    for (const page of ['popup.html', 'other.html']) {
+      const sender = { id: chrome.runtime.id, url: chrome.runtime.getURL(page) };
+      assert.equal(onMessage({ action, enabled: true }, sender, () => {}), undefined);
+    }
+  }
+  await assert.rejects(send('autoCheck', { enabled: 'false' }), /自动检查/);
+  const manual = await send('checkUpdates');
+  assert.equal(manual.available, true);
+  assert.equal(manual.auto, false);
+  assert.equal((await send('status')).updateVersion, '');
+  assert.equal(badge, '');
+  assert.equal(alarms.has(updateAlarm), false);
+  assert.equal((await send('autoCheck', { enabled: true })).latest, '3.10.0');
+  assert.equal((await send('status')).updateVersion, '3.10.0');
+  assert.equal(badge, '↑');
+  assert.equal(badgeColor, '#2563EB');
+  assert.equal(alarms.has(updateAlarm), true);
+  await send('unbind');
+  assert.equal(alarms.has(updateAlarm), true);
+  assert.equal(badge, '↑');
+  await send('autoCheck', { enabled: false });
+  await onInstalled();
+  await fireAlarm(updateAlarm);
+  assert.equal(badge, '');
+  assert.equal(alarms.has(updateAlarm), false);
+  assert.equal(notices, 0);
+});
+
+test('GitHub 迟迟无响应时启动仍能检查登录，安装与闹钟复用请求并按时重建', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t, '19:30');
+  delete local.data.extensionUpdates;
+  const previous = globalThis.fetch;
+  const started = deferred();
+  const release = deferred();
+  let checks = 0;
+  globalThis.fetch = async (url, options) => {
+    if (url !== releaseUrl) return previous(url, options);
+    checks++;
+    started.resolve();
+    await release.promise;
+    return githubRelease(checks === 1 ? '3.10.0' : '3.10.1');
+  };
+  try {
+    const job = onStartup();
+    await started.promise;
+    await job;
+    assert.equal(state.accounts, 1);
+    assert.equal(state.writes, 0);
+    assert.equal((await send('status')).updateVersion, '');
+    await onInstalled();
+    const event = fireAlarm(updateAlarm);
+    release.resolve();
+    await event;
+    assert.equal(checks, 1);
+    assert.equal(badge, '↑');
+    const due = alarms.get(updateAlarm).when;
+    alarms.delete(updateAlarm);
+    await onInstalled();
+    assert.equal(alarms.get(updateAlarm).when, due);
+    assert.equal(checks, 1);
+    state.now = due;
+    await fireAlarm(updateAlarm);
+    assert.equal(checks, 2);
+    assert.equal((await send('updateState')).latest, '3.10.1');
+    assert.equal(state.accounts, 1);
+  } finally {
+    release.resolve();
+  }
+});
+
+test('更新提醒让位于登录、读取和写入异常，恢复后重新显示且不会发系统通知', async t => {
+  const state = monitorFixture(t);
+  notifyAllowed = true;
+  const base = globalThis.fetch;
+  globalThis.fetch = (url, options) => url === releaseUrl ? githubRelease('3.10.0') : base(url, options);
+  await send('autoCheck', { enabled: true });
+  assert.equal(notices, 0);
+  assert.equal(badge, '↑');
+  state.account = null;
+  await fireAlarm('netease-cookie-check');
+  await send('checkUpdates');
+  assert.equal(badge, '!');
+  assert.equal(notices, 1);
+  state.account = 163;
+  state.restricted = true;
+  await assert.rejects(send('preview'), /暂时受限/);
+  await send('checkUpdates');
+  assert.equal(badge, '…');
+  state.restricted = false;
+  state.response = {};
+  await fireAlarm('daily-signature-sync');
+  await send('checkUpdates');
+  assert.equal(local.data.lastRun.unconfirmed, true);
+  assert.equal(badge, '!');
+  state.response = { code: 0 };
+  await send('sync', { musicId: '163' });
+  assert.equal(badge, '↑');
+  assert.equal(notices, 1);
+});
+
+test('自动与手动同步等待安装锁，包括飞书写入成功或失败的最终状态保存', { timeout: 2000 }, async t => {
+  const state = monitorFixture(t);
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const started = deferred();
+  const release = deferred();
+  const calls = [];
+  let held = false;
+  const locks = {
+    async request(name, options, callback) {
+      calls.push([name, options.mode]);
+      started.resolve();
+      await release.promise;
+      held = true;
+      try { return await callback(); } finally { held = false; }
+    },
+  };
+  const save = local.set;
+  const saved = [];
+  local.set = async update => {
+    if (update.lastSync) saved.push([update.lastSync.status, held]);
+    return save(update);
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
+  t.after(() => {
+    release.resolve();
+    local.set = save;
+    if (navigator) Object.defineProperty(globalThis, 'navigator', navigator);
+    else delete globalThis.navigator;
+  });
+  const job = onStartup();
+  await started.promise;
+  assert.equal(state.accounts, 0);
+  release.resolve();
+  await job;
+  await send('sync', { musicId: '163' });
+  state.response = { code: 99 };
+  await assert.rejects(send('sync', { musicId: '163' }), /更新签名失败/);
+  assert.deepEqual(calls, Array(3).fill(['signature-extension-install', 'shared']));
+  assert.deepEqual(saved, ['pending', 'updated', 'pending', 'updated', 'pending', 'error'].map(value => [value, true]));
+  assert.equal(held, false);
+});
 
 test('启动只做过期检查，按六小时和提前十五分钟安排，只查账号不写签名', async t => {
   const state = monitorFixture(t);
@@ -974,7 +1144,7 @@ test('解绑清除本机账号、歌曲、结果和检查记录，晚到的封�
   release.resolve();
   await request;
   assert.equal(state.writes, 1);
-  assert.deepEqual(local.data, { syncTime: '09:30' });
+  assert.deepEqual(local.data, { syncTime: '09:30', extensionUpdates: { auto: false } });
   assert.deepEqual(session.data, {});
   assert.equal(alarms.size, 0);
 });

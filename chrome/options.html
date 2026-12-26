@@ -94,6 +94,35 @@
       <p>工具栏图标上的红色 ! 表示需要核对账号或上次每日同步未完成，橙色 … 表示暂时无法读取。</p>
       <p class="error" id="feedback" role="status"></p>
     </section>
+    <section id="updates" aria-labelledby="updateHeading">
+      <div class="heading">
+        <h2 id="updateHeading">插件更新 <span id="version"></span></h2>
+        <button type="button" id="checkUpdates" disabled>检查更新</button>
+      </div>
+      <p id="updateStatus" role="status">正在读取版本…</p>
+      <label class="check"><input type="checkbox" id="autoCheck" disabled>每天自动检查 GitHub 正式版，有更新时提醒我</label>
+      <p>检查时不发送账号或听歌记录。点击更新后，插件会申请 GitHub 下载权限，校验安装包、替换文件并重新加载。</p>
+      <div id="available" class="group" hidden>
+        <button id="install" type="button" hidden></button>
+        <a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest" target="_blank" rel="noopener noreferrer">查看更新内容 ↗</a>
+      </div>
+      <details id="directory">
+        <summary id="folderSummary">设置一键更新</summary>
+        <p id="folderHint">首次使用，请授权读写当初加载插件时选中的文件夹。插件会在本机记住它，授权过期时需再次确认。</p>
+        <div class="group">
+          <button type="button" id="chooseFolder" hidden>选择插件文件夹</button>
+          <button type="button" id="locate">定位原目录 ↗</button>
+          <button type="button" id="forget" hidden>忘记目录和下载权限</button>
+        </div>
+        <p>找不到文件夹？点击「定位原目录」，再点扩展详情底部「加载来源」旁的路径。请选择包含 <code>manifest.json</code> 的插件文件夹，别选 Chrome 程序目录。</p>
+      </details>
+      <p id="updateFeedback" role="status"></p>
+      <details id="manual">
+        <summary>手动更新</summary>
+        <p><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP ↗</a>，解压后用里面的文件覆盖原目录中的同名文件。保留原路径，无需卸载。</p>
+        <button id="reloadExtension" type="button">已覆盖文件，重新加载插件</button>
+      </details>
+    </section>
     <section aria-labelledby="lastHeading">
       <h2 id="lastHeading">最近一次同步</h2>
       <p id="lastSync" role="status">暂无同步记录</p>
@@ -110,5 +139,6 @@
     </section>
   </main>
   <script type="module" src="options.mjs"></script>
+  <script type="module" src="update-ui.mjs"></script>
 </body>
 </html>
