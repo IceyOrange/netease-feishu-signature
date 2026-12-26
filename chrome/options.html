@@ -11,7 +11,10 @@
   <main>
     <header>
       <img src="icons/icon-48.png" alt="" width="46" height="46">
-      <h1>飞书听歌签名</h1>
+      <div>
+        <h1>飞书听歌签名</h1>
+        <p id="platforms"><span>已支持网易云音乐</span><span>QQ 音乐、Apple Music 适配中</span></p>
+      </div>
     </header>
 
     <section aria-labelledby="scheduleHeading">
@@ -123,44 +126,61 @@
         <button type="button" id="checkUpdates" disabled>检查更新</button>
       </div>
       <p id="updateStatus" role="status">正在读取版本…</p>
-      <label class="check"><input type="checkbox" id="autoCheck" disabled>每天检查新版本，有更新时提醒我</label>
-      <p>开关立即生效。检查时不会向 GitHub 发送账号或听歌记录。只有点击更新才会下载安装包。</p>
+      <label class="check"><input type="checkbox" id="autoCheck" disabled>每天检查更新，有新版时提醒我</label>
+      <p>只有你点击更新才会下载安装。</p>
       <div id="available" class="group" hidden>
         <button class="primary" id="install" type="button" hidden></button>
         <a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest" target="_blank" rel="noopener noreferrer">查看更新内容 ↗</a>
       </div>
       <details id="directory">
         <summary id="folderSummary">设置一键更新</summary>
-        <p id="folderHint"></p>
-        <p>点「定位原目录」，在扩展详情的「加载来源」查看路径。如果路径里有 <code>UnpackedExtensions</code>，请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
-        <div id="pathGuide" hidden>
-          <p id="macPath" hidden>在选择窗口按 <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>G</kbd>（Command + Shift + G），粘贴实际文件夹路径，按回车，再点「打开」。</p>
-          <p id="winPath" hidden>在选择窗口按 <kbd>Alt</kbd> + <kbd>D</kbd>，在地址栏粘贴实际文件夹路径，按回车，再点「选择文件夹」。</p>
-          <p id="otherPath" hidden>在文件夹选择窗口输入实际路径，确认后允许读写。</p>
-          <p id="example">路径示例 <code id="pathExample"></code></p>
-        </div>
-        <div class="group">
-          <button type="button" id="locate">定位原目录 <span aria-hidden="true">↗</span></button>
-          <button type="button" id="chooseFolder" aria-describedby="folderHint pathGuide" hidden>选择插件文件夹</button>
+        <p id="folderHint" hidden></p>
+        <div class="group" id="folderActions" hidden>
+          <button type="button" id="changeFolder" aria-controls="setupSteps" aria-expanded="false">更换文件夹</button>
           <button type="button" id="forget" hidden>忘记目录和下载权限</button>
         </div>
+        <ol id="setupSteps" aria-label="首次设置步骤" hidden>
+          <li>
+            <span>记下「加载来源」里的文件夹路径。</span>
+            <button type="button" id="locate">定位原目录 <span aria-hidden="true">↗</span></button>
+          </li>
+          <li>
+            <span>回到这里，打开文件夹选择窗口。</span>
+            <button type="button" id="chooseFolder" aria-describedby="pathGuide" hidden>选择插件文件夹</button>
+          </li>
+          <li id="pathGuide">
+            <span id="macPath" hidden>按 <kbd title="Command" aria-label="Command">⌘</kbd> <kbd title="Shift" aria-label="Shift">⇧</kbd> <kbd>G</kbd>，输入路径并回车。</span>
+            <span id="winPath" hidden>按 <kbd>Alt</kbd> + <kbd>D</kbd>，在地址栏输入路径并回车。</span>
+            <span id="otherPath" hidden>找到第一步记下的文件夹。</span>
+            <details id="example" hidden>
+              <summary>路径示例</summary>
+              <code id="pathExample"></code>
+            </details>
+          </li>
+          <li><span>选好文件夹，允许读写即可。</span></li>
+        </ol>
         <p id="folderFeedback" role="status"></p>
         <details id="restricted">
-          <summary>Chrome 提示「文件夹含有系统文件」？</summary>
-          <p>只选解压后的插件文件夹。如果它在 Chrome 的内部目录里，请按照下面的步骤迁移。无需卸载，也不用修改浏览器文件。</p>
+          <summary>提示「文件夹含有系统文件」？</summary>
+          <p>如果路径中有 <code>UnpackedExtensions</code>，请换个位置，无需卸载。</p>
           <ol>
-            <li><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP</a>，解压到文稿或文档下的专用子文件夹。不要直接拖入 Chrome。</li>
-            <li>在同一 Chrome 个人资料中打开扩展管理，开启「开发者模式」，点「加载已解压的扩展程序」，选择新文件夹。</li>
-            <li>确认「加载来源」指向新文件夹，原来的账号和同步时间都还在。重新打开插件设置，选择同一个新文件夹并允许读写。</li>
+            <li><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载 ZIP</a>，解压到「文稿」或「文档」里的新文件夹。</li>
+            <li><button type="button" id="manageExtensions">打开扩展管理 ↗</button>，开启「开发者模式」。</li>
+            <li>点「加载已解压的扩展程序」，选新文件夹。</li>
+            <li>核对账号和时间，再回来授权同一文件夹。</li>
           </ol>
-          <button type="button" id="manageExtensions">打开扩展管理 <span aria-hidden="true">↗</span></button>
         </details>
       </details>
       <p id="updateFeedback" role="status"></p>
       <details id="manual">
         <summary>手动更新</summary>
-        <p><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP ↗</a>，解压后用里面的文件覆盖原目录中的同名文件。无需卸载。若 Chrome 提示含有系统文件，请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
-        <button id="reloadExtension" type="button">已覆盖文件，重新加载插件</button>
+        <ol>
+          <li><a href="https://github.com/IceyOrange/netease-feishu-signature/releases/latest/download/netease-feishu-signature.zip" target="_blank" rel="noopener noreferrer">下载最新版 ZIP</a>，解压到电脑上。</li>
+          <li><button id="manualLocate" type="button">查看加载来源 ↗</button>，找到原插件文件夹。</li>
+          <li>用解压出的文件覆盖原文件夹中的同名文件。</li>
+          <li><button id="reloadExtension" type="button">重新加载插件</button></li>
+        </ol>
+        <p>遇到系统文件提示？请先<a href="#restricted" class="migrationLink">更换安装位置</a>。</p>
       </details>
     </section>
     <section aria-labelledby="lastHeading">

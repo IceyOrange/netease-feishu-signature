@@ -27,6 +27,10 @@ header, .heading, .group, .actions, .check, #times, .time, .preview {
   gap: 8px;
 }
 header { gap: 12px; padding: 0 4px 4px; }
+header img { flex: none; }
+#platforms { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; }
+#platforms span:first-child { display: inline-flex; align-items: center; gap: 6px; color: #176c4a; }
+#platforms span:first-child::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #289564; }
 .heading, .group, .actions, #times { flex-wrap: wrap; }
 .heading { justify-content: space-between; gap: 12px; }
 h1, h2 { font-size: 22px; line-height: 1.5; margin: 0; }
@@ -254,14 +258,42 @@ th, td { padding: 8px 3px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); }
 #updates { scroll-margin-top: 16px; }
 #updates a { color: var(--accent); text-underline-offset: 3px; }
-#updates .check, #updates .group, #reloadExtension, #manageExtensions { margin-top: 12px; }
+#updates .check, #updates .group { margin-top: 12px; }
 #updateStatus.new { color: var(--accent); font-weight: 600; }
 #directory { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 #directory[open] > summary { color: var(--ink); font-weight: 600; }
-#pathGuide { margin-block: 12px; }
-#pathGuide p { color: var(--ink); }
-#pathGuide #example { color: var(--muted); margin-top: 8px; }
-#pathExample { user-select: all; margin-inline-start: 4px; }
+#setupSteps {
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 10px;
+  color: var(--ink);
+}
+#setupSteps > li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+  min-height: 32px;
+}
+#setupSteps > li::before {
+  content: counter(step);
+  text-align: center;
+  line-height: 26px;
+  font-weight: 650;
+  background: var(--tint);
+  color: var(--accent-hover);
+  border-radius: 50%;
+}
+#setupSteps button { min-width: 128px; }
+#example { margin: 0; }
+#example summary { margin-left: auto; }
+#example[open] { grid-column: 2 / -1; }
+#example[open] code { display: block; text-align: end; }
+#pathExample { user-select: all; overflow-wrap: anywhere; }
 kbd {
   display: inline-block;
   padding: 0 5px;
@@ -277,8 +309,19 @@ kbd {
 #folderFeedback:not(:empty), #updateFeedback:not(:empty) { margin-top: 12px; }
 #restricted { margin-block: 12px 4px; }
 #restricted[open] { background: var(--subtle); padding: 12px 16px; border-radius: 12px; }
-#restricted ol { padding-left: 20px; }
-#restricted li + li { margin-top: 6px; }
+#restricted ol, #manual ol { padding-left: 22px; }
+#restricted li + li, #manual li + li { margin-top: 6px; }
+#manageExtensions, #manualLocate {
+  display: inline;
+  padding: 0;
+  border: 0;
+  min-height: auto;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+}
 @media (max-width: 520px) {
   :root { --space: 16px; --control: 44px; }
   main { margin: 20px auto; padding: 0 10px; }
@@ -290,6 +333,12 @@ kbd {
   .time button { width: 34px; min-height: 34px; }
   #times { gap: 8px; }
   #updates button, #save { padding-inline: 10px; }
+  #setupSteps > li { grid-template-columns: 26px minmax(0, 1fr); align-items: start; }
+  #setupSteps :is(button, details) { grid-column: 2; justify-self: start; }
+  #example[open] code { text-align: start; }
+  #example summary { margin-left: 0; }
+  #platforms { flex-direction: column; }
+  header { align-items: flex-start; }
   th, td { font-size: 13px; }
   th:first-child { width: 36%; }
   th:nth-child(2) { width: 24%; }
