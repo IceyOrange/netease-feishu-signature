@@ -73,7 +73,8 @@ for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
 }
 
 for (const id of [
-  'times', 'addTime', 'weekdaysOnly', 'skipDates', 'workDates', 'maxAgeHours',
+  'tab-schedule', 'tab-signature', 'tab-updates', 'tab-records', 'schedule', 'signature', 'records',
+  'actions', 'saveFeedback', 'timeHint', 'dateCount', 'times', 'addTime', 'weekdaysOnly', 'skipDates', 'workDates', 'maxAgeHours',
   'template', 'customFormat', 'insertArtist', 'insertSong', 'withNote', 'preview', 'save', 'pauseDays', 'pause', 'nextAt',
   'platforms', 'setupSteps', 'folderActions', 'folderHint', 'folderSummary', 'changeFolder', 'manualLocate',
   'pathGuide', 'restricted', 'folderFeedback', 'manageExtensions', 'pathExample',

@@ -264,7 +264,6 @@ async function init() {
   chrome.storage.local.onChanged.addListener(changes => {
     if (changes.extensionUpdates && !busy) state().then(render).catch(() => {});
   });
-  if (location.hash === '#updates') requestAnimationFrame(() => panel.scrollIntoView());
 }
 
 run(init);

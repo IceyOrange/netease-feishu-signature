@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: inherit; color: inherit; }
 [hidden], p:empty, .select:has(select[hidden]) { display: none !important; }
-main { max-width: 752px; margin: 32px auto 60px; padding: 0 16px; }
+main { max-width: 752px; margin: 24px auto 28px; padding: 0 16px; }
 header, .heading, .group, .actions, .check, #times, .time, .preview {
   display: flex;
   align-items: center;
@@ -35,14 +35,20 @@ header img { flex: none; }
 .heading { justify-content: space-between; gap: 12px; }
 h1, h2 { font-size: 22px; line-height: 1.5; margin: 0; }
 h2 { font-size: 17px; font-weight: 650; }
-section, .actions { margin-top: 16px; padding: var(--space); background: var(--surface); border-radius: 18px; }
+section, #preferences { margin-top: 12px; background: var(--surface); border-radius: 18px; }
+section { padding: var(--space); }
+#preferences section { margin-top: 0; }
+#preferences:not(:has(section:not([hidden]), .actions:not([hidden]))) { display: none; }
+#preferences:has(#actions:not([hidden])) section { padding-bottom: 16px; }
+.heading > div:not(.group) { flex: 1 1 240px; }
+.heading > div > p { margin-top: 2px; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 p, ol { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-.rule { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
+.rule { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
 #state, #version { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 6px; }
 #state[data-state="on"] { color: #16724b; }
 #state[data-state="paused"] { color: #90500d; }
-#nextAt { color: var(--ink); }
+#nextAt { font-variant-numeric: tabular-nums; }
 button, input, textarea, select { color: inherit; font: inherit; margin: 0; }
 button, input:not([type="checkbox"]), select, textarea {
   border: 1px solid var(--border);
@@ -149,7 +155,9 @@ select {
   option:checked { color: var(--accent-hover); background: var(--tint); }
   option:hover, option:focus-visible { background: #dfeaff; outline-offset: -2px; }
 }
-#times { margin-top: 16px; gap: 10px; }
+.time-row { margin-top: 18px; }
+.day-row { margin-top: 14px; column-gap: 24px; }
+#times { gap: 10px; }
 .time { gap: 0; min-width: 0; }
 input[type="time"] { font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .time input[type="time"] { padding-inline: 12px 8px; }
@@ -174,9 +182,15 @@ input[type="time"] { font-variant-numeric: tabular-nums; letter-spacing: .02em; 
 .time button:hover:enabled { background: #fbeef1; color: var(--danger); }
 input[type="checkbox"] { flex: none; width: 17px; height: 17px; accent-color: var(--accent); }
 label { font-weight: 550; }
-h2 label { font-weight: inherit; }
+.check span, #dateCount { font-size: 13px; font-weight: 400; color: var(--muted); }
+.indent { padding-left: 27px; }
+#schedule .check { min-height: 28px; }
+#exceptions { margin: 0; }
+#exceptions[open] { flex-basis: 100%; }
+#ageHint, .indent { margin-top: 2px; }
+#timeHint { margin-top: 8px; }
 .check { width: fit-content; gap: 10px; }
-details, h2 + .check { margin-top: 12px; }
+details { margin-top: 12px; }
 summary {
   display: flex;
   align-items: center;
@@ -235,7 +249,7 @@ textarea { font-variant-numeric: tabular-nums; }
   font-weight: 550;
 }
 .insertButtons button { color: var(--accent-hover); }
-.immediate { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+
 code { font: 13px monospace; color: var(--ink); }
 .presets { margin: 12px 0 16px; }
 .presets button { color: #42526c; background: var(--subtle); border-color: transparent; font-weight: 500; }
@@ -249,14 +263,41 @@ code { font: 13px monospace; color: var(--ink); }
   padding: 12px 14px;
 }
 output { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-weight: 600; font-size: 16px; }
-.actions { bottom: 12px; margin-top: 12px; padding: 12px var(--space); border-radius: 14px; }
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 14px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e6ebf6;
+}
+.tabs button { min-height: 40px; padding-inline: 0; background: transparent; border: none; color: #465874; }
+.tabs button[aria-selected="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px #21375e1a;
+  color: var(--accent-hover);
+  font-weight: 650;
+}
+.tabs button:focus-visible { outline-offset: 0; }
+.actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 12px var(--space);
+  border-radius: 0 0 18px 18px;
+}
+.actions:has(#reload[hidden]):has(#save[hidden]) #saveFeedback:not(.error) { color: #176c4a; }
+#reload { color: var(--muted); }
+#updates, #signature, #schedule, #records { scroll-margin-top: 190px; }
 #saveFeedback { color: var(--muted); flex: 1 1 108px; overflow-wrap: anywhere; }
 #save { min-width: 104px; }
 .error, #saveFeedback.error { color: var(--danger); }
 table { margin-top: 16px; text-align: left; border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 3px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); }
-#updates { scroll-margin-top: 16px; }
+
 #updates a { color: var(--accent); text-underline-offset: 3px; }
 #updates .check, #updates .group { margin-top: 12px; }
 #updateStatus.new { color: var(--accent); font-weight: 600; }
@@ -326,7 +367,22 @@ kbd {
   :root { --space: 16px; --control: 44px; }
   main { margin: 20px auto; padding: 0 10px; }
   .date-fields { grid-template-columns: 1fr; }
-  .actions { bottom: 0; border-radius: 12px; }
+  .tabs button { min-height: 44px; font-size: 13px; }
+  #saveFeedback { flex-basis: 100%; }
+  .actions { justify-content: end; }
+  .heading > div:not(.group) { flex-basis: 100%; }
+  #signature .heading, #records .heading, #updates .heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+  }
+  :is(#signature, #records, #updates) .heading > div { display: contents; }
+  :is(#signature, #records, #updates) .heading > button { grid-area: 1 / 2; white-space: nowrap; margin-right: 0; }
+  :is(#signature, #records, #updates) .heading p { grid-column: 1 / -1; }
+  .check span { white-space: nowrap; }
+  :focus { scroll-margin-bottom: 150px; }
+  .day-row { gap: 2px 12px; }
+  #schedule .check, summary { min-height: 34px; }
   .presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .presets button { padding: 6px 8px; }
   .time input[type="time"] { padding-inline: 8px 5px; }
@@ -345,6 +401,7 @@ kbd {
 }
 @media (forced-colors: active) {
   .select::after { color: ButtonText; }
+  .tabs button[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .presets button[aria-pressed="true"] { border-color: Highlight; }
   :focus-visible { outline-color: Highlight; }
 }
