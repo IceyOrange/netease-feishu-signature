@@ -90,6 +90,14 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     globalThis.chrome = originalChrome;
   });
 
+  await t.test('有新版时才显示直达更新区的链接', async () => {
+    assert.equal((await loadPopup()).get('updateLink').hidden, true);
+    const ui = await loadPopup({ state: { updateVersion: '3.4.1' } });
+    assert.equal(ui.get('updateLink').hidden, false);
+    assert.match(ui.get('updateLink').textContent, /v3\.4\.1/);
+    assert.match(html, /id="updateLink" href="options.html#updates"/);
+  });
+
   await t.test('恢复已保存的开关和时间，显示账号与顶部歌曲', async () => {
     const ui = await loadPopup({ state: { autoSync: true, syncTime: '18:20' } });
     assert.equal(ui.get('auto').checked, true);

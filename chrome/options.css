@@ -86,3 +86,11 @@ th { color: var(--muted); }
   th:first-child { width: 36%; }
   th:nth-child(2) { width: 24%; }
 }
+#updates { scroll-margin-top: 16px; }
+#updates a { color: var(--accent); text-underline-offset: 3px; }
+#updates .check, #updates .group, #reloadExtension { margin-top: 10px; }
+#version { font-size: 14px; color: var(--muted); margin-left: 6px; }
+#updateStatus.new { color: var(--accent); font-weight: 600; }
+#install:enabled { background: var(--accent); color: white; }
+#install:enabled:hover { background: #174cae; }
+#folderSummary { max-width: 100%; overflow-wrap: anywhere; }

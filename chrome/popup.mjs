@@ -323,6 +323,10 @@ async function initialize() {
     return;
   }
   showPlan(state);
+  if (state.updateVersion) {
+    byId('updateLink').textContent = '发现新版本 v' + state.updateVersion + '，查看更新 →';
+    byId('updateLink').hidden = false;
+  }
   bound = Boolean(state.binding?.accountId);
   bindingId = state.binding?.accountId;
   // Cached account names are for display only; writes still require a live check.
