@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录提醒与检查记录 · 飞书听歌签名</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header><img src="icons/icon-48.png" alt="" width="42" height="42"><h1>飞书听歌签名</h1></header>
+    <section>
+      <label><input type="checkbox" id="notify">网易云需要重新登录时，发送系统通知</label>
+      <p>开启每日同步后生效。每次掉线只提醒一次，点击通知可打开网易云网页版。</p>
+      <p>工具栏图标上的红色 ! 表示需要登录或核对账号，橙色 … 表示暂时无法读取。</p>
+      <div id="feedback" role="status"></div>
+    </section>
+    <section>
+      <div class="heading"><h2>网易云检查记录</h2><button id="clear" type="button">清空记录</button></div>
+      <p>仅在本机保留最近 20 次检查的时间、来源和结果。</p>
+      <p id="empty">暂无检查记录</p>
+      <table hidden>
+        <thead><tr><th>本地时间</th><th>来源</th><th>结果</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+  </main>
+  <script type="module" src="options.mjs"></script>
+</body>
+</html>

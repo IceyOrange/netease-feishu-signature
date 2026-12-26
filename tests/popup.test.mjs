@@ -171,6 +171,22 @@ test('弹窗控制器：定时开关、保存回滚与账号核对', async t => 
     assert.equal(ui.get('neteaseAccount').classList.contains('connected'), true);
   });
 
+  await t.test('受限时不显示登录引导，切换账号时移除旧歌曲', async () => {
+    const restricted = await loadPopup({ responses: {
+      preview: { ok: false, code: 'NETEASE_RESTRICTED', message: '暂时受限' },
+    } });
+    assert.equal(restricted.get('neteaseAccount').textContent, '暂无法核验');
+    assert.equal(restricted.get('song').textContent, '暂无法读取');
+    const changed = await loadPopup({
+      state: { songSnapshot: { signature: '🎵 旧歌曲 · 歌手' } },
+      responses: { preview: {
+        ok: false, code: 'NETEASE_ACCOUNT_CHANGED', changedAccount: { name: '新账号' }, message: '账号已切换',
+      } },
+    });
+    assert.equal(changed.get('neteaseAccount').textContent, '新账号');
+    assert.equal(changed.get('song').textContent, '请核对账号');
+  });
+
   await t.test('后台音乐刷新完成不能清除用户操作的具体错误', async () => {
     const preview = deferred();
     const ui = await loadPopup({ responses: {

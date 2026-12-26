@@ -28,11 +28,28 @@ const alarms = new Map();
 let onMessage;
 let onAlarm;
 let onStartup;
+let onCookie;
+let onNotification;
+let badge;
+let notifyAllowed = false;
+let notices = 0;
+let opened;
+
 let currentFeishu = { user_id: 'feishu-1', name: '示例一' };
 let failNextAlarm = false;
 
 globalThis.chrome = {
   storage: { local, session },
+  action: {
+    async setBadgeText({ text }) { badge = text; },
+    async setBadgeBackgroundColor() {},
+    async setTitle() {},
+  },
+  permissions: { async contains() { return notifyAllowed; }, onAdded: { addListener() {} } },
+  notifications: {
+    async create() { notices++; }, async clear() {},
+    onClicked: { hasListener() { return false; }, addListener(fn) { onNotification = fn; } },
+  },
   alarms: {
     async clear(name) { return alarms.delete(name); },
     async get(name) { return alarms.get(name); },
@@ -43,6 +60,7 @@ globalThis.chrome = {
     onAlarm: { addListener(listener) { onAlarm = listener; } },
   },
   cookies: {
+    onChanged: { addListener(fn) { onCookie = fn; } },
     async get() { return { value: 'test-session' }; },
     async getAll() {
       return [
@@ -54,7 +72,7 @@ globalThis.chrome = {
   declarativeNetRequest: {
     async updateSessionRules() {},
   },
-  tabs: { async create() { return { id: 1 }; } },
+  tabs: { async create({ url }) { opened = url; return { id: 1 }; } },
   runtime: {
     id: 'test-extension',
     getURL(path) { return `chrome-extension://test-extension/${path}`; },
@@ -607,4 +625,215 @@ test('缺失封面按 ID 补取并复用请求，晚到封面不会覆盖新歌�
     await Promise.allSettled(pending);
     globalThis.fetch = originalFetch;
   }
+});
+
+function monitorFixture(t, time = '09:30') {
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const state = {
+    now: Date.parse('2026-12-02T14:30:00Z'), account: 163, restricted: false,
+    accounts: 0, history: 0, writes: 0,
+  };
+  Date.now = () => state.now;
+  alarms.clear();
+  delete session.data.loginChecks;
+  notices = 0;
+  opened = undefined;
+  notifyAllowed = false;
+  currentFeishu = { user_id: 'feishu-2', name: '示例二' };
+  for (const key of Object.keys(local.data)) delete local.data[key];
+  Object.assign(local.data, {
+    autoSync: true, syncTime: time, neteaseAccount: { id: '163', name: '原账号' },
+    binding: { accountId: 'user_id:feishu-2', accountName: '示例二' },
+  });
+  globalThis.fetch = async (url, options) => {
+    if (url.includes('/nuser/account/get')) {
+      state.accounts++;
+      if (!state.account) return Response.json({ code: 301 });
+      return Response.json({ code: 200, account: { id: state.account }, profile: { nickname: '示例账号' } });
+    }
+    if (url.includes('play-record')) {
+      state.history++;
+      if (state.restricted) return Response.json({ code: -460, message: '私密数据' });
+    }
+    if (options?.method === 'PUT') state.writes++;
+    return originalFetch(url, options);
+  };
+  t.after(() => {
+    Date.now = originalNow;
+    globalThis.fetch = originalFetch;
+    notifyAllowed = false;
+  });
+  return state;
+}
+
+const cookieEvent = { cookie: { name: 'MUSIC_U', domain: '.music.163.com' }, cause: 'explicit', removed: false };
+async function fireAlarm(name) {
+  alarms.delete(name);
+  await onAlarm({ name });
+}
+
+test('启动只做过期检查，按六小时和提前十五分钟安排，只查账号不写签名', async t => {
+  const state = monitorFixture(t);
+  state.now -= 8 * 3600_000;
+  await onStartup();
+  assert.equal(alarms.get('netease-health').when, state.now + 6 * 3600_000);
+  await onStartup();
+  assert.equal(state.accounts, 1);
+  state.now += 6 * 3600_000;
+  await fireAlarm('netease-health');
+  assert.equal(alarms.get('netease-health').when, Date.parse('2026-12-02T14:15:00Z'));
+  state.now = alarms.get('netease-health').when;
+  await fireAlarm('netease-health');
+  assert.equal(state.accounts, 3);
+  assert.equal(state.history, 0);
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.lastRun, undefined);
+});
+
+test('最近播放受限保留缓存，橙色角标与延迟重试，恢复后清除角标', async t => {
+  const state = monitorFixture(t);
+  const cached = { signature: '旧歌曲' };
+  local.data.songSnapshot = cached;
+  state.restricted = true;
+  await onStartup();
+  assert.equal(local.data.songSnapshot, cached);
+  assert.equal(badge, '…');
+  assert.equal(local.data.musicLog.at(-1).reason, 'restricted');
+  assert.equal(state.writes, 0);
+  assert.equal(notices, 0);
+  assert.equal(alarms.get('daily-signature-sync').when, state.now + 30 * 60_000);
+  state.now += 30 * 60_000;
+  state.restricted = false;
+  await fireAlarm('daily-signature-sync');
+  assert.equal(state.writes, 1);
+  assert.equal(badge, '');
+});
+
+test('确认掉线只发一次通知，登录后同一账号自动补跑，重叠事件不会重复写入', async t => {
+  const state = monitorFixture(t);
+  notifyAllowed = true;
+  state.account = null;
+  await onStartup();
+  assert.equal(local.data.musicSourceId, '163');
+  assert.equal(local.data.lastRun.waitingForLogin, true);
+  assert.equal(badge, '!');
+  await assert.rejects(send('preview'), /未返回已登录账号/);
+  assert.equal(notices, 1);
+  await onCookie({ ...cookieEvent, cause: 'overwrite', removed: true });
+  await onCookie({ ...cookieEvent, cookie: { name: 'MUSIC_U', domain: 'other.example' } });
+  assert.equal(alarms.has('netease-cookie-check'), false);
+  state.account = 163;
+  await onCookie(cookieEvent);
+  assert.equal(alarms.get('netease-cookie-check').delayInMinutes, 0.5);
+  await onNotification('netease-login');
+  assert.equal(opened, 'https://music.163.com/#/');
+  state.now += 30_000;
+  await Promise.all([fireAlarm('netease-cookie-check'), onStartup(), fireAlarm('daily-signature-sync')]);
+  assert.equal(state.writes, 1);
+  assert.equal(local.data.lastRun.status, 'updated');
+  assert.equal(badge, '');
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 1);
+});
+
+test('切换网易云账号后不会补跑，切回原账号还需核对飞书身份', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  assert.equal(notices, 0);
+  state.account = 456;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(local.data.musicHealth.state, 'changed');
+  assert.equal(state.history, 0);
+  assert.equal(local.data.musicSourceId, '163');
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.songSnapshot, undefined);
+  state.account = 163;
+  currentFeishu = { user_id: 'feishu-3', name: '另一账号' };
+  await fireAlarm('netease-cookie-check');
+  assert.match(local.data.lastRun.message, /飞书账号.*不同/);
+  assert.equal(state.writes, 0);
+});
+
+test('关闭每日同步清理监测，过期事件、Cookie 和次日登录都不能补写昨日任务', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  state.now += 16 * 3600_000;
+  state.account = 163;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 0);
+  await send('schedule', { enabled: false, time: '09:30' });
+  await onCookie(cookieEvent);
+  assert.equal(alarms.size, 0);
+  const accounts = state.accounts;
+  await fireAlarm('netease-health');
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.accounts, accounts);
+  assert.equal(local.data.musicSourceId, undefined);
+  assert.equal(badge, '');
+});
+
+test('本地诊断只留最近二十条固定字段，不含接口消息、身份、歌曲或 Cookie', async t => {
+  const state = monitorFixture(t);
+  state.restricted = true;
+  for (let i = 0; i < 21; i++) {
+    state.now++;
+    await assert.rejects(send('preview'), /暂时受限/);
+  }
+  assert.equal(local.data.musicLog.length, 20);
+  assert.deepEqual(local.data.musicLog, Array.from({ length: 20 }, (_, i) =>
+    ({ at: state.now - 19 + i, source: 'preview', reason: 'restricted' })));
+  await send('unbind');
+  assert.equal(local.data.musicLog, undefined);
+});
+
+test('登录有效时忽略凭据轮换，过期事件合并，未到时间不会提前写入', async t => {
+  const state = monitorFixture(t, '19:30');
+  await onStartup();
+  await onCookie(cookieEvent);
+  assert.equal(alarms.has('netease-cookie-check'), false);
+  await onCookie({ ...cookieEvent, removed: true, cause: 'expired' });
+  const alarm = alarms.get('netease-cookie-check');
+  assert.ok(alarm);
+  await onCookie({ ...cookieEvent, removed: true, cause: 'expired' });
+  assert.equal(alarms.get('netease-cookie-check'), alarm);
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 0);
+});
+
+test('手动尝试失败不覆盖待恢复的自动任务，关掉同步后不会恢复旧任务', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  const pending = local.data.lastRun;
+  await assert.rejects(send('sync'), /未返回已登录账号/);
+  assert.equal(local.data.lastRun, pending);
+  await send('schedule', { enabled: false, time: '09:30' });
+  state.account = 456;
+  await send('preview');
+  await send('schedule', { enabled: true, time: '09:30' });
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 0);
+  assert.equal(local.data.musicSourceId, '456');
+});
+
+test('打开登录页后没有收到 Cookie 事件也能恢复，持续未登录时复查次数有限', async t => {
+  const state = monitorFixture(t);
+  state.account = null;
+  await onStartup();
+  await send('neteaseLogin');
+  for (const delay of [0.5, 1.5, 3]) {
+    assert.equal(alarms.get('netease-cookie-check').delayInMinutes, delay);
+    state.now += delay * 60_000;
+    await fireAlarm('netease-cookie-check');
+  }
+  assert.equal(alarms.has('netease-cookie-check'), false);
+  assert.equal(state.writes, 0);
+  await send('neteaseLogin');
+  state.account = 163;
+  await fireAlarm('netease-cookie-check');
+  assert.equal(state.writes, 1);
+  assert.equal(alarms.has('netease-cookie-check'), false);
 });

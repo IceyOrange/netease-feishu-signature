@@ -57,13 +57,12 @@ async function encrypted(data) {
   return { params: await aes(first, secret), encSecKey: rsa(secret) };
 }
 
-async function musicCookies() {
-  const [domainCookies, urlCookies] = await Promise.all([
-    chrome.cookies.getAll({ domain: 'music.163.com' }),
-    chrome.cookies.getAll({ url: musicOrigin + '/' }),
-  ]);
+async function musicCookies(path) {
+  // Chrome sorts matching cookies by longest path, then oldest creation time.
+  const cookies = await chrome.cookies.getAll({ url: musicOrigin + path });
   const values = new Map();
-  for (const cookie of [...domainCookies, ...urlCookies]) {
+  for (const cookie of cookies) {
+    if (values.has(cookie.name)) continue;
     if (/^[!#$%&'*+.^_`|~\w-]+$/.test(cookie.name) &&
         /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/.test(cookie.value)) {
       values.set(cookie.name, cookie.value);
@@ -71,6 +70,7 @@ async function musicCookies() {
   }
   return {
     header: Array.from(values, ([name, value]) => name + '=' + value).join('; '),
+    session: values.get('MUSIC_U'),
     csrf: values.get('__csrf') ?? '',
   };
 }
@@ -84,8 +84,12 @@ function apiError(label, result) {
   );
 }
 
-async function request(path, data, label) {
-  const { header, csrf } = await musicCookies();
+async function request(path, data, label, context) {
+  const { header, csrf, session } = await musicCookies(path);
+  // Keep the credential in memory only for the duration of one read.
+  if (context && 'session' in context && context.session !== session) {
+    throw new Error('网易云会话已变化，请刷新后重试。');
+  }
   const body = await encrypted({ ...data, csrf_token: csrf });
   const rules = chrome.declarativeNetRequest;
   await rules.updateSessionRules({ removeRuleIds: [cookieRule] });
@@ -99,7 +103,7 @@ async function request(path, data, label) {
           requestHeaders: [{ header: 'cookie', operation: 'set', value: header }],
         },
         condition: {
-          urlFilter: '||music.163.com/', initiatorDomains: [chrome.runtime.id],
+          urlFilter: '|' + musicOrigin + path + '?', initiatorDomains: [chrome.runtime.id],
           requestMethods: ['post'], resourceTypes: ['xmlhttprequest'],
         },
       }],
@@ -122,32 +126,50 @@ async function request(path, data, label) {
     if (!response.ok) throw new Error(label + '失败（HTTP ' + response.status + '）。');
     const result = await response.json().catch(() => null);
     if (!result) throw new Error(label + '失败（网易云返回了无法识别的数据）。');
-    if (Number(result.code) === 301 || Number(result.code) === -460) {
-      throw loginRequired('扩展未能识别网易云网页登录态，请在 music.163.com 页面确认已显示你的昵称后重试。');
+    if (Number(result.code) === -460) {
+      throw Object.assign(new Error(label + '暂时受限（-460），请稍后再试。'), { code: 'NETEASE_RESTRICTED' });
+    }
+    if (Number(result.code) === 301) {
+      throw Object.assign(new Error(label + '暂时无法验证网页登录态（301），请稍后重试。'), { code: 'NETEASE_UNVERIFIED' });
     }
     if (Number(result.code) !== 200) throw apiError(label, result);
+    if (context) context.session = session;
     return result;
   } finally {
     await rules.updateSessionRules({ removeRuleIds: [cookieRule] });
   }
 }
 
-export async function readNeteaseAccount() {
-  let emptySession = false;
+export async function readNeteaseAccount(context = {}) {
+  let negative = 0;
   for (const path of ['/weapi/w/nuser/account/get', '/weapi/nuser/account/get']) {
-    const result = await request(path, {}, '网易云账号读取');
+    let result;
+    try {
+      // A fallback reads fresh cookies, even when the first response was 301.
+      result = await request(path, {}, '网易云账号读取', context);
+    } catch (error) {
+      if (error.code !== 'NETEASE_UNVERIFIED') throw error;
+      negative++;
+      continue;
+    }
     const body = result.data ?? result;
     const id = [body.account?.id, body.profile?.userId]
       .map(value => typeof value === 'string' ? value.trim() : value)
       .find(value => (Number.isSafeInteger(value) && value > 0) ||
         (typeof value === 'string' && /^[1-9]\d*$/.test(value)));
-    emptySession = body.account === null && body.profile === null;
-    if (!id) continue;
+    if (!id) {
+      if (body.account === null && body.profile === null) negative++;
+      delete context.session;
+      continue;
+    }
+    if (body.profile?.userId != null && String(body.profile.userId) !== String(id)) {
+      throw new Error('网易云返回的账号不匹配，请刷新后重试。');
+    }
     let name = body.profile?.nickname;
     // Some account responses identify the session but omit the public profile.
     // Fetch that profile by the verified ID instead of treating it as logged out.
     if (typeof name !== 'string' || !name.trim()) {
-      const detail = await request('/weapi/v1/user/detail/' + id, {}, '网易云昵称读取');
+      const detail = await request('/weapi/v1/user/detail/' + id, {}, '网易云昵称读取', context);
       const profile = detail.profile ?? detail.data?.profile;
       if (String(profile?.userId) !== String(id)) {
         throw new Error('网易云昵称返回的账号不匹配，请刷新后重试。');
@@ -159,15 +181,29 @@ export async function readNeteaseAccount() {
     }
     return { id: String(id), name: name.trim() };
   }
-  if (emptySession) {
+  if (negative === 2) {
     throw loginRequired('网易云未返回已登录账号，请在当前 Chrome 打开 music.163.com，确认页面显示你的昵称后刷新扩展；仅登录桌面客户端或手机 App 不会同步网页登录态。');
   }
   throw new Error('网易云账号读取失败（返回数据缺少有效账号 ID），请稍后刷新重试。');
 }
 
-export async function readRecentSong() {
-  const account = await readNeteaseAccount();
-  const result = await request('/weapi/play-record/song/list', { limit: 10 }, '网易云最近播放读取');
+export function accountChanged(account) {
+  return Object.assign(new Error('网易云账号已切换。请登录原账号，或关闭再开启每日同步以使用新账号。'),
+    { code: 'NETEASE_ACCOUNT_CHANGED', changedAccount: account });
+}
+
+export async function readRecentSong(expectedId) {
+  const context = {};
+  const account = await readNeteaseAccount(context);
+  if (expectedId && expectedId !== account.id) throw accountChanged(account);
+  let result;
+  try {
+    result = await request('/weapi/play-record/song/list', { limit: 10 }, '网易云最近播放读取', context);
+  } catch (error) {
+    // History alone cannot decide whether the user needs to log in again.
+    if (error.code === 'NETEASE_UNVERIFIED') await readNeteaseAccount();
+    throw error;
+  }
   const records = result.data?.list;
   if (!Array.isArray(records)) throw new Error('网易云最近播放返回格式异常，请稍后重试。');
   if (!records.length) return { account, song: null };

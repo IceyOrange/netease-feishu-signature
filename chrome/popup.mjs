@@ -104,12 +104,15 @@ async function send(action, fields) {
   const response = await chrome.runtime.sendMessage({ action, ...fields });
   if (!response?.ok) {
     const needsLogin = response?.code === 'NETEASE_LOGIN_REQUIRED';
-    if (needsLogin) {
+    if (response?.code === 'NETEASE_ACCOUNT_CHANGED') {
+      accountStatus('neteaseAccount', response.changedAccount?.name);
+      songStatus(null, '请核对账号');
+    } else if (needsLogin) {
       accountStatus('neteaseAccount');
       songStatus(null, '登录后读取');
     }
     throw Object.assign(new Error(needsLogin
-      ? '请点击网易云账号处的“点击登录”，登录后刷新。'
+      ? '请点击网易云账号处的“点击登录”，在网页版完成登录。'
       : response?.message || '扩展后台暂时无法连接。'), { code: response?.code });
   }
   return response.result;
@@ -168,7 +171,7 @@ for (const id of ['neteaseLogin', 'feishuLogin']) {
     if (busy || initializing) return;
     work(async () => {
       await send(id);
-      status('请完成登录后点击刷新。');
+      status(id === 'neteaseLogin' && savedSchedule.enabled ? '完成登录后会自动检查。' : '请完成登录后点击刷新。');
     });
   });
 }
@@ -273,9 +276,7 @@ async function initialize() {
   byId('auto').checked = Boolean(state.autoSync);
   byId('syncTime').value = state.syncTime ?? defaultSyncTime;
   savedSchedule = { enabled: byId('auto').checked, time: byId('syncTime').value };
-  const cached = state.songSnapshot ?? (
-    state.lastRun?.signature ? { signature: state.lastRun.signature } : null
-  );
+  const cached = state.songSnapshot;
   if (cached) {
     songStatus(cached.signature, undefined, cached.coverUrl, cached.songId);
     byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲，正在更新…` : '正在更新最近播放…';
@@ -297,8 +298,9 @@ async function initialize() {
   const preview = send('preview').then(showPreview).catch(error => {
     previewError = error.message;
     previewNeedsLogin = error.code === 'NETEASE_LOGIN_REQUIRED';
-    if (previewNeedsLogin) return;
-    if (!cached) songStatus(null, state.neteaseAccount ? '暂无法读取' : '登录后读取');
+    if (previewNeedsLogin || error.code === 'NETEASE_ACCOUNT_CHANGED') return;
+    if (!state.neteaseAccount) byId('neteaseAccount').textContent = '暂无法核验';
+    if (!cached) songStatus(null, '暂无法读取');
     else byId('song').title = cached.signature ? `${cached.signature}\n上次读取的歌曲；更新失败：${error.message}` : error.message;
   }).finally(() => {
     byId('song').setAttribute('aria-busy', 'false');
