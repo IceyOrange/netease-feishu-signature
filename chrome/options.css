@@ -1,0 +1,88 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+:root {
+  --ink: #293145;
+  --muted: #586277;
+  --accent: #205acb;
+  --border: #d4dbea;
+  --tint: #eef4ff;
+  --space: 22px;
+  font: 14px/1.6 "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: #f3f5fb;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: inherit; color: inherit; }
+[hidden], p:empty { display: none !important; }
+main { max-width: 740px; margin: 36px auto 60px; padding: 0 16px; }
+header, .heading, .group, .actions, .check, #times, .time, .preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.heading, .group, .actions, #times { flex-wrap: wrap; }
+.heading { justify-content: space-between; }
+h1, h2 { font-size: 22px; line-height: 1.5; margin: 0; }
+h2 { font-size: 17px; font-weight: 650; }
+section, .actions { margin-top: 16px; padding: var(--space); background: white; border-radius: 16px; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.rule { border-top: 1px solid #e9edf5; margin-top: 18px; padding-top: 16px; }
+#state { color: var(--muted); font-size: 14px; margin-left: 6px; }
+#state[data-state="on"] { color: #217450; }
+#state[data-state="paused"] { color: #90500d; }
+#nextAt { color: var(--ink); }
+button, input, textarea, select { color: inherit; font: inherit; }
+input, textarea, select {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  margin: 0;
+  padding: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+button, select, summary, input[type="checkbox"], .check { cursor: pointer; }
+button { min-height: 34px; color: #1e55be; background: var(--tint); border: 0; border-radius: 9px; padding: 6px 13px; font-weight: 550; }
+button:hover:enabled { background: #e2ecff; }
+:disabled { cursor: not-allowed; }
+button:disabled { color: #656e80; background: #eef1f6; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+:focus { scroll-margin-bottom: 100px; }
+#times { margin-top: 14px; }
+.time { gap: 4px; }
+input[type="time"] { font-variant-numeric: tabular-nums; }
+.time button { padding: 0; width: 30px; height: 32px; font-size: 19px; color: var(--muted); background: transparent; }
+input[type="checkbox"] { flex: none; width: 17px; height: 17px; accent-color: var(--accent); }
+label { font-weight: 550; }
+h2 label { font-weight: inherit; }
+details, h2 + .check { margin-top: 12px; }
+summary { color: #2056bb; width: fit-content; }
+.date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+textarea, #template { display: block; margin-top: 8px; width: 100%; resize: vertical; font-weight: 400; }
+textarea { font-variant-numeric: tabular-nums; }
+#template { margin-top: 12px; }
+code { font: 13px monospace; color: var(--ink); }
+.presets { margin: 10px 0 16px; gap: 6px; }
+.presets button { font-size: 13px; color: #414e67; background: #f2f4f9; }
+.preview { align-items: baseline; color: var(--muted); }
+output { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-weight: 600; font-size: 16px; }
+.actions { bottom: 10px; margin-top: 12px; padding: 12px var(--space); box-shadow: 0 3px 16px #2931450c; }
+.actions:has(#save:enabled) { position: sticky; }
+#saveFeedback { color: var(--muted); flex: 1 1 140px; overflow-wrap: anywhere; }
+#save { padding: 8px 22px; }
+#save:enabled { color: white; background: var(--accent); }
+#save:enabled:hover { background: #174cae; }
+.error, #saveFeedback.error { color: #a33136; }
+table { margin-top: 16px; text-align: left; border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 3px; border-bottom: 1px solid #edf0f6; }
+th { color: var(--muted); }
+@media (max-width: 520px) {
+  :root { --space: 16px; }
+  main { margin: 20px auto; padding: 0 10px; }
+  .date-fields { grid-template-columns: 1fr; }
+  .actions { bottom: 0; border-radius: 12px; }
+  .presets button { padding: 6px 9px; }
+  th, td { font-size: 13px; }
+  th:first-child { width: 36%; }
+  th:nth-child(2) { width: 24%; }
+}

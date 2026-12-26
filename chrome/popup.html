@@ -68,7 +68,7 @@
       <button id="bind" type="button">绑定此账号</button>
     </div>
     <div id="unbindConfirm" class="action-confirm" hidden>
-      <p>解除后会关闭每日同步，但不会修改飞书当前签名。</p>
+      <p>解除后会关闭每日同步，清除本地账号和歌曲记录。飞书签名保持不变。</p>
       <div>
         <button id="cancelUnbind" type="button">取消</button>
         <button id="confirmUnbind" type="button">确认解除</button>
@@ -83,6 +83,7 @@
         </label>
         <input id="syncTime" type="time" value="09:30" aria-label="每日同步时间，使用电脑本地时间" title="电脑本地时间" disabled>
       </div>
+      <button id="settings" class="settings-button" type="button" title="同步时间、暂停、歌曲过滤与签名格式" aria-label="打开同步设置">设置</button>
       <button id="sync" class="primary" type="button" disabled>立即同步</button>
     </footer>
     <p id="status" role="status" aria-live="polite"></p>

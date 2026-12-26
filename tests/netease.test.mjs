@@ -61,11 +61,17 @@ test('成功但未登录的响应提供网页登录指引，异常结构保留�
   }
 });
 
-test('账号请求失败时保留错误，不用备用接口掩盖网络或登录失败', async () => {
+test('仅两次明确否定身份才判为未登录，混合异常不清除登录态', async () => {
   accountPaths = [];
   accountResponses = [{ code: 301 }];
-  await assert.rejects(readNeteaseAccount(), /网页登录态/);
-  assert.equal(accountPaths.length, 1);
+  assert.equal((await readNeteaseAccount()).id, '1');
+  assert.equal(accountPaths.length, 2);
+  accountResponses = [{ code: 301 }, { code: 200, account: null, profile: null }];
+  await assert.rejects(readNeteaseAccount(), { code: 'NETEASE_LOGIN_REQUIRED' });
+  accountResponses = [{ code: 200 }, { code: 301 }];
+  await assert.rejects(readNeteaseAccount(), /缺少有效账号/);
+  accountResponses = [{ code: 301 }, { code: -460 }];
+  await assert.rejects(readNeteaseAccount(), { code: 'NETEASE_RESTRICTED' });
 });
 
 test('最近播放取播放时间最新的一首，兼容歌曲字段', async () => {
@@ -77,6 +83,30 @@ test('最近播放取播放时间最新的一首，兼容歌曲字段', async ()
   assert.deepEqual(await readRecentSong(), {
     account: { id: '1', name: '测试账号' }, song: { title: '最新歌曲', artist: '甲 / 乙' },
   });
+});
+
+test('先统一播放时间的秒和毫秒，再按精确时间选出最新一首', async () => {
+  const latest = Date.parse('2025-01-01T00:00:00Z');
+  const data = { name: '最新歌曲', ar: [{ name: '歌手' }] };
+  for (const playTime of [latest / 1000, String(latest / 1000), latest, String(latest)]) {
+    recent = Response.json({ code: 200, data: { list: [
+      { playTime: 'bad', data: { ...data, name: '无效时间' } },
+      { playTime: latest - 1, data: { ...data, name: '较早歌曲' } },
+      { playTime, data },
+      { playTime: Date.now() + 86_400_000, data: { ...data, name: '错误的未来时间' } },
+    ] } });
+    assert.deepEqual((await readRecentSong()).song, { title: '最新歌曲', artist: '歌手', playedAt: latest });
+  }
+});
+
+test('可显示时间未知的歌曲，但不把读取时刻、计数器或畸形值当作播放时间', async () => {
+  const now = Date.now();
+  for (const playTime of [null, undefined, 0, -5, 500, 'bad', [now], now + 86_400_000, now * 1000, now - 0.5]) {
+    recent = Response.json({ code: 200, data: { list: [
+      { playTime, data: { name: '歌曲', ar: [{ name: '歌手' }] } },
+    ] } });
+    assert.deepEqual((await readRecentSong()).song, { title: '歌曲', artist: '歌手' });
+  }
 });
 
 test('明确的空列表返回无最近播放', async () => {
@@ -142,9 +172,12 @@ test('不可解析的返回不会误报为未登录', async () => {
   await assert.rejects(readRecentSong(), /无法识别的数据/);
 });
 
-test('登录失效给出登录提示', async () => {
+test('最近播放 301 时重新核验账号，账号仍有效不提示重登', async () => {
   recent = Response.json({ code: 301 });
-  await assert.rejects(readRecentSong(), /网页登录态/);
+  await assert.rejects(readRecentSong(), { code: 'NETEASE_UNVERIFIED' });
+  recent = Response.json({ code: 301 });
+  accountResponses = [{ code: 200, account: { id: 1 }, profile: { nickname: '示例' } }, { code: 301 }, { code: 301 }];
+  await assert.rejects(readRecentSong(), { code: 'NETEASE_LOGIN_REQUIRED' });
 });
 
 test('HTTP 和网络失败都保留最近播放上下文', async () => {
@@ -152,4 +185,40 @@ test('HTTP 和网络失败都保留最近播放上下文', async () => {
   await assert.rejects(readRecentSong(), /最近播放读取失败.*HTTP 503/);
   recent = new TypeError('Failed to fetch');
   await assert.rejects(readRecentSong(), /最近播放读取失败.*网络请求失败/);
+});
+
+test('按实际请求路径匹配 Cookie，保留 Chrome 优先返回的同名值，备用接口重新读取', async t => {
+  const urls = [];
+  const headers = [];
+  const original = chrome.cookies.getAll;
+  const update = chrome.declarativeNetRequest.updateSessionRules;
+  t.after(() => {
+    chrome.cookies.getAll = original;
+    chrome.declarativeNetRequest.updateSessionRules = update;
+  });
+  chrome.cookies.getAll = async query => {
+    urls.push(query);
+    return [
+      { name: '__csrf', value: 'scoped-' + urls.length },
+      { name: '__csrf', value: 'root' }, { name: 'invalid', value: 'bad;value' },
+    ];
+  };
+  chrome.declarativeNetRequest.updateSessionRules = async rule => {
+    if (rule.addRules) headers.push(rule.addRules[0].action.requestHeaders[0].value);
+  };
+  accountResponses = [{ code: 301 }];
+  await readNeteaseAccount();
+  assert.deepEqual(urls, [
+    { url: 'https://music.163.com/weapi/w/nuser/account/get' },
+    { url: 'https://music.163.com/weapi/nuser/account/get' },
+  ]);
+  assert.deepEqual(headers, ['__csrf=scoped-1', '__csrf=scoped-2']);
+});
+
+test('账号与播放请求之间切换会话时停止读取', async t => {
+  const original = chrome.cookies.getAll;
+  t.after(() => { chrome.cookies.getAll = original; });
+  let invocation = 0;
+  chrome.cookies.getAll = async () => [{ name: 'MUSIC_U', value: String(++invocation) }];
+  await assert.rejects(readRecentSong(), /会话已变化/);
 });

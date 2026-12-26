@@ -2,11 +2,20 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const chromeDir = join(root, 'chrome');
+const chromeDir = process.argv[2] ? resolve(process.argv[2]) : join(root, 'chrome');
+// The VM linker reads native ESM syntax (including multi-line imports and
+// re-exports) without executing any extension code or depending on Chrome.
+if (!vm.SourceTextModule && !process.execArgv.includes('--experimental-vm-modules')) {
+  execFileSync(process.execPath, [
+    '--experimental-vm-modules', '--no-warnings', fileURLToPath(import.meta.url), chromeDir,
+  ], { stdio: 'inherit' });
+  process.exit(0);
+}
 const manifest = JSON.parse(readFileSync(join(chromeDir, 'manifest.json'), 'utf8'));
 const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
@@ -33,20 +42,43 @@ for (const [size, relativePath] of Object.entries(manifest.icons)) {
   assert(png.readUInt32BE(20) === Number(size), `${relativePath} 高度不正确`);
 }
 
-for (const name of readdirSync(chromeDir).filter(name => name.endsWith('.mjs'))) {
-  execFileSync(process.execPath, ['--check', join(chromeDir, name)], { stdio: 'pipe' });
+const modules = new Map();
+for (const name of readdirSync(chromeDir, { recursive: true }).filter(name => name.endsWith('.mjs'))) {
+  const file = join(chromeDir, name);
+  const identifier = pathToFileURL(file).href;
+  modules.set(identifier, new vm.SourceTextModule(readFileSync(file, 'utf8'), { identifier }));
+}
+for (const module of modules.values()) {
+  if (module.status !== 'unlinked') continue;
+  await module.link((specifier, referrer) => {
+    const source = relative(chromeDir, fileURLToPath(referrer.identifier));
+    const target = modules.get(new URL(specifier, referrer.identifier).href);
+    assert(/^\.{1,2}\//.test(specifier) && target, `${source} 缺少本地模块 ${specifier}`);
+    return target;
+  });
 }
 
+assert(manifest.options_ui?.page === 'options.html', '缺少扩展选项页');
+assert(manifest.action.default_popup === 'popup.html', '缺少弹窗入口');
+assert(existsSync(join(chromeDir, manifest.background.service_worker)), '缺少扩展后台');
 const html = readFileSync(join(chromeDir, 'popup.html'), 'utf8');
-const css = readFileSync(join(chromeDir, 'popup.css'), 'utf8');
+const options = readFileSync(join(chromeDir, 'options.html'), 'utf8');
+const css = ['popup.css', 'options.css'].map(file => readFileSync(join(chromeDir, file), 'utf8')).join('\n');
 const assets = [
-  ...Array.from(html.matchAll(/<(?:script|img|link)\b[^>]*\b(?:src|href)="([^"]+)"/g), match => match[1]),
+  ...Array.from((html + options).matchAll(/<(?:script|img|link)\b[^>]*\b(?:src|href)="([^"]+)"/g), match => match[1]),
   ...Array.from(css.matchAll(/url\(["']?([^"')]+)["']?\)/g), match => match[1]),
 ];
 for (const asset of new Set(assets.filter(path => !path.startsWith('#')))) {
-  assert(existsSync(join(chromeDir, asset)), `弹窗缺少本地资源：${asset}`);
+  assert(existsSync(join(chromeDir, asset)), `扩展缺少本地资源：${asset}`);
 }
 
+for (const id of [
+  'times', 'addTime', 'weekdaysOnly', 'skipDates', 'workDates', 'maxAgeHours',
+  'template', 'preview', 'save', 'pauseDays', 'pause', 'nextAt',
+  'notify', 'feedback', 'lastSync', 'rows', 'empty', 'clear',
+]) {
+  assert(options.includes(`id="${id}"`), `options.html 缺少 #${id}`);
+}
 for (const id of ['neteaseLogin', 'song', 'check', 'bind', 'syncTime', 'auto', 'sync', 'unbind', 'status']) {
   assert(html.includes(`id="${id}"`), `popup.html 缺少 #${id}`);
 }

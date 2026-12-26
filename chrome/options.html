@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>同步设置 · 飞书听歌签名</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icons/icon-48.png" alt="" width="46" height="46">
+      <h1>飞书听歌签名</h1>
+    </header>
+
+    <section aria-labelledby="scheduleHeading">
+      <div class="heading">
+        <h2 id="scheduleHeading">每日同步 <span id="state"></span></h2>
+        <div class="group">
+          <select id="pauseDays" aria-label="暂停时长" disabled>
+            <option value="1">1 天</option>
+            <option value="3">3 天</option>
+            <option value="7">7 天</option>
+          </select>
+          <button id="pause" type="button" disabled>暂停同步</button>
+        </div>
+      </div>
+      <p id="nextAt" role="status">正在读取同步计划…</p>
+      <p id="pauseHint" hidden>暂停只影响自动同步，点击后立即生效。到期后从下一个时段继续。</p>
+      <p id="pauseFeedback" class="error" role="alert"></p>
+    </section>
+
+    <form id="preferences">
+      <fieldset id="fields" disabled>
+        <section aria-labelledby="timesHeading">
+          <div class="heading">
+            <h2 id="timesHeading">同步时间</h2>
+            <button id="addTime" type="button">＋ 添加时间</button>
+          </div>
+          <p>按电脑本地时间执行，每天最多 6 次。第一个时间与弹窗联动。</p>
+          <div id="times"></div>
+          <div class="rule">
+            <label class="check"><input type="checkbox" id="weekdaysOnly">仅工作日同步（周一至周五）</label>
+            <details id="exceptions">
+              <summary>节假日与调休</summary>
+              <p id="datesHint">不自动识别法定节假日。每行填一个日期，也可用逗号分隔，每组最多 100 个。跳过日期对每天同步也生效，补班日期允许周末同步。</p>
+              <div class="date-fields">
+                <label>跳过日期<textarea id="skipDates" rows="2" placeholder="YYYY-MM-DD" aria-describedby="datesHint"></textarea></label>
+                <label>补班日期<textarea id="workDates" rows="2" placeholder="YYYY-MM-DD" aria-describedby="datesHint"></textarea></label>
+              </div>
+            </details>
+          </div>
+          <div class="rule">
+            <div class="heading">
+              <label for="maxAgeHours">过期歌曲过滤</label>
+              <select id="maxAgeHours" aria-describedby="ageHint">
+                <option value="0">不过滤</option>
+                <option value="24">仅最近 24 小时</option>
+                <option value="72">仅最近 3 天</option>
+                <option value="168">仅最近 7 天</option>
+              </select>
+            </div>
+            <p id="ageHint">开启过滤后，播放时间过早或未知时会跳过自动同步。仍可手动同步。</p>
+          </div>
+        </section>
+
+        <section aria-labelledby="signatureHeading">
+          <div class="heading">
+            <h2 id="signatureHeading"><label for="template">签名格式</label></h2>
+            <button id="resetTemplate" type="button">恢复默认格式</button>
+          </div>
+          <p id="templateHint">用 <code>{title}</code> 表示歌名，<code>{artist}</code> 表示歌手。至少保留一项，模板不超过 80 个字符。</p>
+          <input id="template" type="text" required autocomplete="off" spellcheck="false" aria-describedby="templateHint preview">
+          <div class="group presets">
+            <button type="button" id="songFirst">歌名 · 歌手</button>
+            <button type="button" id="artistFirst">歌手 — 歌名</button>
+            <button type="button" id="titleOnly">仅歌名</button>
+          </div>
+          <div class="preview">示例预览 <output id="preview" for="template"></output></div>
+        </section>
+      </fieldset>
+      <div class="actions">
+        <span id="saveFeedback" role="status"></span>
+        <button id="reload" type="button" hidden>重新读取</button>
+        <button id="save" type="submit" disabled>保存设置</button>
+      </div>
+    </form>
+
+    <section aria-labelledby="notifyHeading">
+      <h2 id="notifyHeading">登录提醒</h2>
+      <label class="check"><input type="checkbox" id="notify" disabled>网易云需要重新登录时，发送系统通知</label>
+      <p>开启每日同步后生效。每次掉线只提醒一次，点击通知可打开网易云网页版。</p>
+      <p>工具栏图标上的红色 ! 表示需要核对账号或上次每日同步未完成，橙色 … 表示暂时无法读取。</p>
+      <p class="error" id="feedback" role="status"></p>
+    </section>
+    <section aria-labelledby="lastHeading">
+      <h2 id="lastHeading">最近一次同步</h2>
+      <p id="lastSync" role="status">暂无同步记录</p>
+      <div class="heading rule">
+        <h2 id="logHeading">网易云检查记录</h2>
+        <button id="clear" type="button" disabled>清空记录</button>
+      </div>
+      <p>仅在本机保留最近 20 次检查的时间、来源和结果。</p>
+      <p id="empty">暂无检查记录</p>
+      <table hidden aria-labelledby="logHeading">
+        <thead><tr><th>本地时间</th><th>来源</th><th>结果</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+  </main>
+  <script type="module" src="options.mjs"></script>
+</body>
+</html>
